@@ -51,6 +51,8 @@ cropper:
     name:                           Mobile
 
 configuration:
+  descriptions:
+    uploads:                                    "Les règles des fichiers envoyés : la règle par défaut des images et des fichiers, puis celle de chaque champ."
   categories:
     uploads:                                    Téléchargements
   check:
@@ -59,5 +61,10 @@ configuration:
         title:                                  Règle par défaut des images (default_image)
       default_file:
         title:                                  Règle par défaut des fichiers (default_file)
-      rule:                                     "Taille maximale · types MIME acceptés · taille des images · dossier de téléchargement"
+      lines:
+        rule:                                   Règle
+        size_max:                               Taille maximale
+        mime_types:                             Types MIME acceptés
+        image_size:                             Taille des images
+        path:                                   Dossier de téléchargement
       unrestricted:                             "Sans taille maximale ou acceptant tous les types MIME (*/*) : n'importe quel fichier peut être envoyé dans le dossier public. Renseigner size.max et mimeTypes (austral_entity_file.uploads)."

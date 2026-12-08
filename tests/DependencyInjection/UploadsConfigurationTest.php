@@ -38,7 +38,7 @@ final class UploadsConfigurationTest extends TestCase
     self::assertSame('5M', $uploads['default_image']['size']['max']);
     self::assertSame(['image/jpg', 'image/jpeg', 'image/png', 'image/gif', 'image/svg', 'image/svg+xml'], $uploads['default_image']['mimeTypes']);
     self::assertSame('file.errors.maxSize', $uploads['default_image']['errors']['maxSize']);
-    self::assertSame('2M', $uploads['default_file']['size']['max']);
+    self::assertSame('100M', $uploads['default_file']['size']['max']);
   }
 
   public function testTheApplicationOverridesTheValuesOfABundle(): void

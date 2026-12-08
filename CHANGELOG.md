@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Configuration check of the uploads: a card by rule and by file field (`group` of `ConfigurationCheck`), with a line by information (the rule and its status, the maximum size, the MIME types one by line, the size of the images, the upload folder: `configuration.check.uploads.lines.*`) instead of one line joining them; description of the category `configuration.descriptions.uploads`.
+- Default upload rules: maximum size 100M (was 2M) for `default_image` and `default_file`; `default_file` accepts by default the images (with WebP, SVG, HEIF / HEIC), PDF, EPS / PostScript, ZIP, RAR and `application/octet-stream`.
+- The hidden input of deletion `<field>DeleteFile` (set to 1 by the delete button of the modal of the upload field of design-bundle) is added only for a file that is not required (`FileUploader` deletes only those), and its value is a boolean.
 - Sources moved to `src/`, tests to `tests/` (PSR-4 `Austral\EntityFileBundle\` → `src/`).
 - **BREAKING** Doctrine annotations replaced by PHP attributes: `Austral\EntityFileBundle\Annotation\*` → `Austral\EntityFileBundle\Attribute\*` (`Cropper`, `Croppers`, `ImageSize`, `Path`, `UploadParameters`), and `EntityFileAnnotationInterface` → `Attribute\EntityFileAttributeInterface`.
 - **BREAKING** `UploadParameters::$virtualnameField` renamed to `$virtualNameField`.
@@ -44,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Configuration check of the uploads: the label of a field (`Entity · field`) is shown as it is (`ConfigurationCheck::$translateLabel` false), it was given to the translator.
 - The getters of `EntityFileCropperTranslateMasterTrait` no longer fail when the entity has no current translation: they return an empty array, and reading never creates a translation.
 - `Compression` no longer builds the compression command by concatenation: the paths and the options are escaped by Symfony Process.
 - `FileUploader::validateRequiredFiles()` no longer throws when a required file field is not in the form (a field that is not visible for the user).

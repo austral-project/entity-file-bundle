@@ -214,19 +214,24 @@ final class UploadFormListener
       'getter' => static fn (FileInterface $object): mixed => $object->getUploadFileByFieldname($name),
     ]);
 
-    $deleteAttr = ['autocomplete' => 'off', 'data-delete-file' => ''];
-    $attr = $field->getOption('attr');
-    if (\is_array($attr) && isset($attr['data-popin-update-input']))
+    // Input of deletion of the file (1: deleted at the save, by the button of the modal of design-bundle), only for a
+    // file that is not required: FileUploader deletes only those
+    if (!$parameters->isRequired)
     {
-      $deleteAttr['data-popin-update-input'] = $attr['data-popin-update-input'].'-delete';
+      $deleteAttr = ['autocomplete' => 'off', 'data-delete-file' => ''];
+      $attr = $field->getOption('attr');
+      if (\is_array($attr) && isset($attr['data-popin-update-input']))
+      {
+        $deleteAttr['data-popin-update-input'] = $attr['data-popin-update-input'].'-delete';
+      }
+      $this->hiddenFieldset($mapper)->add(SymfonyField::create("{$name}DeleteFile", HiddenType::class, [
+        'setter' => static function (FileInterface $object, mixed $value) use ($name): void {
+          $object->setDeleteFileByFieldname($name, (bool) $value);
+        },
+        'getter' => static fn (FileInterface $object): mixed => $object->getDeleteFileByFieldname($name),
+        'attr' => $deleteAttr,
+      ]));
     }
-    $this->hiddenFieldset($mapper)->add(SymfonyField::create("{$name}DeleteFile", HiddenType::class, [
-      'setter' => static function (FileInterface $object, mixed $value) use ($name): void {
-        $object->setDeleteFileByFieldname($name, $value);
-      },
-      'getter' => static fn (FileInterface $object): mixed => $object->getDeleteFileByFieldname($name),
-      'attr' => $deleteAttr,
-    ]));
 
     if ($field->getCropper() || !$parameters->isRequired)
     {

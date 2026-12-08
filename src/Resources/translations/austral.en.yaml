@@ -52,6 +52,8 @@ cropper:
 
 
 configuration:
+  descriptions:
+    uploads:                                    "The rules of the files sent: the default rule of the pictures and of the files, then the one of each field."
   categories:
     uploads:                                    Uploads
   check:
@@ -60,5 +62,10 @@ configuration:
         title:                                  Default rule of the images (default_image)
       default_file:
         title:                                  Default rule of the files (default_file)
-      rule:                                     "Maximum size · accepted MIME types · size of the images · upload folder"
+      lines:
+        rule:                                   Rule
+        size_max:                               Maximum size
+        mime_types:                             MIME types accepted
+        image_size:                             Size of the pictures
+        path:                                   Upload folder
       unrestricted:                             "Without maximum size or accepting every MIME type (*/*): any file can be sent to the public folder. Set size.max and mimeTypes (austral_entity_file.uploads)."

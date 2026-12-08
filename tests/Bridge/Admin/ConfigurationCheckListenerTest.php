@@ -34,7 +34,7 @@ use Symfony\Component\HttpFoundation\Request;
  */
 final class ConfigurationCheckListenerTest extends TestCase
 {
-  public function testTheDefaultRulesAndTheFieldsOfTheEntities(): void
+  public function testACardByRuleAndByField(): void
   {
     $checks = $this->checks([
       'image' => new FieldFileMapping(
@@ -45,13 +45,27 @@ final class ConfigurationCheckListenerTest extends TestCase
       'document' => new FieldFileMapping(new UploadParameters('default_file', false, [], '2M'), new Path('/var/www/public/uploads/file_entity')),
     ]);
 
-    self::assertSame(['uploads.default_image', 'uploads.default_file', 'uploads.file_entity.image', 'uploads.file_entity.document'], array_keys($checks));
+    self::assertSame([
+      'uploads.default_image.rule', 'uploads.default_image.size_max', 'uploads.default_image.mime_types',
+      'uploads.default_file.rule', 'uploads.default_file.size_max', 'uploads.default_file.mime_types',
+      'uploads.file_entity.image.rule', 'uploads.file_entity.image.size_max', 'uploads.file_entity.image.mime_types', 'uploads.file_entity.image.image_size', 'uploads.file_entity.image.path',
+      'uploads.file_entity.document.rule', 'uploads.file_entity.document.size_max', 'uploads.file_entity.document.mime_types', 'uploads.file_entity.document.path',
+    ], array_keys($checks));
 
-    $image = $checks['uploads.file_entity.image'];
-    self::assertSame(ConfigurationCheck::STATUS_SUCCESS, $image->status);
-    self::assertSame('FileEntity · image', $image->label);
-    self::assertSame('configuration.check.uploads.rule', $image->description);
-    self::assertSame('5M · image/png, image/jpeg · ≥ 800 x 600 px · ≤ 2000 x ... px · /var/www/public/uploads/file_entity', $image->value);
+    $rule = $checks['uploads.file_entity.image.rule'];
+    self::assertSame(ConfigurationCheck::STATUS_SUCCESS, $rule->status);
+    self::assertSame('configuration.check.uploads.lines.rule', $rule->label);
+    self::assertNull($rule->description);
+    self::assertSame('FileEntity · image', $rule->group);
+    self::assertFalse($rule->translateGroup, 'The entity and the field, shown as they are.');
+    self::assertSame('configuration.check.uploads.default_image.title', $checks['uploads.default_image.rule']->group);
+    self::assertTrue($checks['uploads.default_image.rule']->translateGroup);
+
+    self::assertNull($checks['uploads.file_entity.image.size_max']->status, 'A value only.');
+    self::assertSame('5M', $checks['uploads.file_entity.image.size_max']->value);
+    self::assertSame(['image/png', 'image/jpeg'], $checks['uploads.file_entity.image.mime_types']->value);
+    self::assertSame(['≥ 800 x 600 px', '≤ 2000 x ... px'], $checks['uploads.file_entity.image.image_size']->value);
+    self::assertSame('/var/www/public/uploads/file_entity', $checks['uploads.file_entity.image.path']->value);
   }
 
   public function testARuleThatAcceptsEveryTypeOrSizeIsAWarning(): void
@@ -61,14 +75,15 @@ final class ConfigurationCheckListenerTest extends TestCase
       'archive' => new FieldFileMapping(new UploadParameters('default_file', false, ['application/zip']), new Path('/uploads')),
     ]);
 
-    self::assertSame(ConfigurationCheck::STATUS_SUCCESS, $checks['uploads.default_image']->status, 'default_image: 2M and a list of types.');
-    self::assertSame(ConfigurationCheck::STATUS_WARNING, $checks['uploads.default_file']->status, 'default_file accepts every type by default.');
-    self::assertSame('2M · */*', $checks['uploads.default_file']->value);
+    self::assertSame(ConfigurationCheck::STATUS_SUCCESS, $checks['uploads.default_image.rule']->status, 'default_image: 100M and a list of types.');
+    self::assertSame(ConfigurationCheck::STATUS_SUCCESS, $checks['uploads.default_file.rule']->status, 'default_file: 100M and a list of types by default.');
+    self::assertIsArray($checks['uploads.default_file.mime_types']->value);
+    self::assertContains('application/pdf', $checks['uploads.default_file.mime_types']->value);
 
-    self::assertSame(ConfigurationCheck::STATUS_WARNING, $checks['uploads.file_entity.document']->status);
-    self::assertSame('configuration.check.uploads.unrestricted', $checks['uploads.file_entity.document']->description);
-    self::assertSame(ConfigurationCheck::STATUS_WARNING, $checks['uploads.file_entity.archive']->status);
-    self::assertSame('∞ · application/zip · /uploads', $checks['uploads.file_entity.archive']->value);
+    self::assertSame(ConfigurationCheck::STATUS_WARNING, $checks['uploads.file_entity.document.rule']->status);
+    self::assertSame('configuration.check.uploads.unrestricted', $checks['uploads.file_entity.document.rule']->description);
+    self::assertSame(ConfigurationCheck::STATUS_WARNING, $checks['uploads.file_entity.archive.rule']->status);
+    self::assertSame('∞', $checks['uploads.file_entity.archive.size_max']->value);
   }
 
   /**

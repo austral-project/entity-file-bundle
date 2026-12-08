@@ -21,10 +21,10 @@ use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 /**
  * Austral Configuration Check Listener.
  *
- * Category "uploads" of the configuration page of admin-bundle: the rules of default_image and default_file, then
- * those of each file field of the entities (maximum size, accepted MIME types, size of the images, upload
- * folder). A rule without maximum size or that accepts every MIME type is a warning: any file, of any size, can be
- * sent to the public folder.
+ * Category "uploads" of the configuration page of admin-bundle: a card (group) by rule, default_image and
+ * default_file, then by file field of the entities ("Entity · field"), with its lines: the rule (a warning without
+ * maximum size or when it accepts every MIME type: any file, of any size, can be sent to the public folder), the
+ * maximum size, the accepted MIME types (one by line), the size of the images and the upload folder.
  *
  * @template T of object
  *
@@ -62,12 +62,14 @@ final class ConfigurationCheckListener
     {
       $sizeMax = $this->uploadsConfiguration->get("{$rule}.size.max");
       $mimeTypes = $this->uploadsConfiguration->get("{$rule}.mimeTypes", []);
-      $event->add(self::check(
+      self::addRule(
+        $event,
         $rule,
         "configuration.check.uploads.{$rule}.title",
+        true,
         \is_scalar($sizeMax) ? (string) $sizeMax : null,
         \is_array($mimeTypes) ? $mimeTypes : [],
-      ));
+      );
     }
 
     foreach ($this->mapping->getEntitiesMapping() as $entityMapping)
@@ -76,49 +78,64 @@ final class ConfigurationCheckListener
       foreach ($entityMapping->getFieldsMappingByClass(FieldFileMapping::class) as $fieldFileMapping)
       {
         $fieldname = $fieldFileMapping->getFieldname();
-        $event->add(self::check(
+        self::addRule(
+          $event,
           "{$entityMapping->slugger}.{$fieldname}",
           self::shortClassname($entityMapping->entityClass)." · {$fieldname}",
+          false,
           $fieldFileMapping->uploadParameters->sizeMax,
           $fieldFileMapping->uploadParameters->mimeTypes,
           $fieldFileMapping->imageSize,
           $fieldFileMapping->path->upload,
-        ));
+        );
       }
     }
   }
 
   /**
-   * @param string         $key
-   * @param string         $label     Translation key, or the entity and the field (shown as it is)
-   * @param string|null    $sizeMax
-   * @param array<mixed>   $mimeTypes Empty: every type
-   * @param ImageSize|null $imageSize
-   * @param string|null    $path
+   * The lines of a rule, in its card: the rule (status), the maximum size, the MIME types, the size of the images,
+   * the folder.
    *
-   * @return ConfigurationCheck
+   * @param ConfigurationCheckEvent $event
+   * @param string                  $key
+   * @param string                  $group          Translation key, or the entity and the field (shown as it is)
+   * @param bool                    $translateGroup
+   * @param string|null             $sizeMax
+   * @param array<mixed>            $mimeTypes      Empty: every type
+   * @param ImageSize|null          $imageSize
+   * @param string|null             $path
+   *
+   * @return void
    */
-  private static function check(string $key, string $label, ?string $sizeMax, array $mimeTypes, ?ImageSize $imageSize = null, ?string $path = null): ConfigurationCheck
+  private static function addRule(ConfigurationCheckEvent $event, string $key, string $group, bool $translateGroup, ?string $sizeMax, array $mimeTypes, ?ImageSize $imageSize = null, ?string $path = null): void
   {
     $mimeTypes = array_values(array_filter($mimeTypes, \is_string(...)));
     $unrestricted = null === $sizeMax || '' === $sizeMax || [] === $mimeTypes;
+    $line = static fn (string $name, ?string $status, string|array|null $value, ?string $description = null): ConfigurationCheck => new ConfigurationCheck(
+      self::CATEGORY,
+      "{$key}.{$name}",
+      $status,
+      "configuration.check.uploads.lines.{$name}",
+      $description,
+      $value,
+      group: $group,
+      translateGroup: $translateGroup,
+    );
 
-    $value = [$sizeMax ?: '∞', $mimeTypes ? implode(', ', $mimeTypes) : '*/*'];
+    $event->add($line('rule', $unrestricted ? ConfigurationCheck::STATUS_WARNING : ConfigurationCheck::STATUS_SUCCESS, null, $unrestricted ? 'configuration.check.uploads.unrestricted' : null))
+      ->add($line('size_max', null, $sizeMax ?: '∞'))
+      ->add($line('mime_types', null, $mimeTypes ?: '*/*'));
     if (null !== $imageSize && $imageSize->hasLimit())
     {
-      $value[] = self::dimensions('≥', $imageSize->widthMin, $imageSize->heightMin);
-      $value[] = self::dimensions('≤', $imageSize->widthMax, $imageSize->heightMax);
+      $event->add($line('image_size', null, array_values(array_filter([
+        self::dimensions('≥', $imageSize->widthMin, $imageSize->heightMin),
+        self::dimensions('≤', $imageSize->widthMax, $imageSize->heightMax),
+      ]))));
     }
-    $value[] = $path;
-
-    return new ConfigurationCheck(
-      self::CATEGORY,
-      $key,
-      $unrestricted ? ConfigurationCheck::STATUS_WARNING : ConfigurationCheck::STATUS_SUCCESS,
-      $label,
-      $unrestricted ? 'configuration.check.uploads.unrestricted' : 'configuration.check.uploads.rule',
-      implode(' · ', array_filter($value, static fn (?string $part): bool => null !== $part && '' !== $part)),
-    );
+    if (null !== $path && '' !== $path)
+    {
+      $event->add($line('path', null, $path));
+    }
   }
 
   /**

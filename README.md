@@ -45,7 +45,7 @@ austral_entity_file:
         default:
             width:  { min: 100, max: 10000 }
             height: { min: 100, max: 10000 }
-    uploads:                        # merged with the default rules: default_image, default_file (2M)
+    uploads:                        # merged with the default rules: default_image, default_file (100M)
         default_image:
             size:       { max: '5M' }
             mimeTypes:  [ 'image/jpeg', 'image/png', 'image/webp' ]
@@ -70,8 +70,8 @@ With the [Austral recipes](https://github.com/austral-project/recipes), Flex cre
 ## Administration
 
 When [austral/admin-bundle](https://github.com/austral-project/admin-bundle) 4 is installed, the configuration page of the admin
-(`/austral-admin/status-configuration`) shows the category "Uploads": the rules `default_image` and `default_file`, then each
-file field of the entities, with its maximum size, accepted MIME types, size of the images and upload folder. A rule without
+(`/austral-admin/status-configuration`) shows the category "Uploads": one card for each rule (`default_image`, `default_file`), then
+one card for each file field of the entities, with its maximum size, accepted MIME types, size of the images and upload folder. A rule without
 maximum size or that accepts every MIME type is a warning: set `size.max` and `mimeTypes` in `austral_entity_file.uploads`.
 
 ## Documentation

@@ -149,7 +149,7 @@ class Configuration implements ConfigurationInterface
     return [
       'default_image' => [
         'size' => [
-          'max' => '2M',
+          'max' => '100M',
         ],
         'mimeTypes' => [
           'image/jpg',
@@ -166,7 +166,37 @@ class Configuration implements ConfigurationInterface
       ],
       'default_file' => [
         'size' => [
-          'max' => '2M',
+          'max' => '100M',
+        ],
+        'mimeTypes' => [
+          'image/jpg',
+          'image/jpeg',
+          'image/png',
+          'image/gif',
+          'image/tiff',
+          // ## ADD new format
+          'image/webp',
+          'image/svg+xml',
+          'image/heif',
+          'image/heic',
+          'image/heif-sequence',
+          'image/heic-sequence',
+          // ### Type Mime PDF
+          'application/pdf',
+          'application/x-pdf',
+          'application/acrobat',
+          'applications/vnd.pdf',
+          'text/pdf',
+          'text/x-pdf',
+          'application/postscript',
+          'application/eps',
+          'application/x-eps',
+          'image/eps',
+          'image/x-eps',
+          'application/postscript',
+          'application/zip',
+          'application/x-rar-compressed',
+          'application/octet-stream',
         ],
         'errors' => [
           'maxSize' => 'file.errors.maxSize',

@@ -144,7 +144,7 @@ final class UploadFormListenerTest extends TestCase
 
     self::assertNull($mapper->findNode('modal-popup-editor-image'));
     self::assertFalse($mapper->hasField('cropperData'));
-    self::assertTrue($mapper->hasField('imageDeleteFile'));
+    self::assertFalse($mapper->hasField('imageDeleteFile'), 'A required file cannot be deleted: FileUploader deletes only the files that are not required.');
   }
 
   public function testOtherFormsAreLeftAlone(): void
@@ -155,6 +155,14 @@ final class UploadFormListenerTest extends TestCase
 
     self::assertNull($mapper->getFieldset(UploadFormListener::HIDDEN_FIELDSET));
     self::assertSame(['image'], array_keys($mapper->getFields()));
+  }
+
+  public function testARequiredFileHasNoInputOfDeletion(): void
+  {
+    // FileUploader deletes only a file that is not required: no input of deletion (no delete button in the modal)
+    $mapper = $this->mapper(UploadField::create('image'), $this->fieldMapping(new UploadParameters('image', true)));
+
+    self::assertNull($mapper->getField('imageDeleteFile'));
   }
 
   public function testFieldNotMappedAsAFileIsLeftAlone(): void
