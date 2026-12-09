@@ -48,6 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `EntityFileCropperTranslateMasterTrait` (`Bridge\EntityTranslate`): `setCropperData()` and `setGenerateCropperByKey()` returned `self` while `Austral\Contracts\File\CropperInterface` declares `static`: a translated entity using the trait and implementing `CropperInterface` failed to load ("Declaration … must be compatible"); they return `static`
 - Configuration check of the uploads: the label of a field (`Entity · field`) is shown as it is (`ConfigurationCheck::$translateLabel` false), it was given to the translator.
 - The getters of `EntityFileCropperTranslateMasterTrait` no longer fail when the entity has no current translation: they return an empty array, and reading never creates a translation.
 - `Compression` no longer builds the compression command by concatenation: the paths and the options are escaped by Symfony Process.

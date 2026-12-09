@@ -79,7 +79,7 @@ trait EntityFileCropperTranslateMasterTrait
    *
    * @throws \LogicException when the translation class does not implement CropperInterface
    */
-  public function setCropperData(array $cropperData): self
+  public function setCropperData(array $cropperData): static
   {
     $this->getCropperOrFail()->setCropperData($cropperData);
 
@@ -115,7 +115,7 @@ trait EntityFileCropperTranslateMasterTrait
    *
    * @throws \LogicException when the translation class does not implement CropperInterface
    */
-  public function setGenerateCropperByKey(array $generateCropperByKey): self
+  public function setGenerateCropperByKey(array $generateCropperByKey): static
   {
     $this->getCropperOrFail()->setGenerateCropperByKey($generateCropperByKey);
 
