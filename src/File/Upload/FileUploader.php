@@ -9,6 +9,8 @@
  * file that was distributed with this source code.
  */
 
+declare(strict_types=1);
+
 namespace Austral\EntityFileBundle\File\Upload;
 
 use Austral\Contracts\File\FileInterface;
@@ -257,7 +259,7 @@ class FileUploader
       $fieldFileMapping->getFieldname()
     );
     $originalFilename = pathinfo($uploadedFile->getClientOriginalName(), PATHINFO_FILENAME);
-    $safeFilename = strtolower($this->slugger->slug($originalFilename));
+    $safeFilename = $this->slugger->slug($originalFilename)->lower()->toString();
     $filename = $safeFilename.uniqid('__UNIQID__').'.'.($uploadedFile->guessExtension() ?? $uploadedFile->guessClientExtension());
     $uploadedFile->move(
       $uploadsPath,
