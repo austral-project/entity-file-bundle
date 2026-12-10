@@ -30,6 +30,16 @@ use Austral\EntityBundle\Attribute\AustralEntityAttribute;
 final class UploadParameters extends AustralEntityAttribute implements EntityFileAttributeInterface
 {
   /**
+   * Files in the public folder, served by the web server (default).
+   */
+  public const string VISIBILITY_PUBLIC = 'public';
+
+  /**
+   * Files in the private folder (austral_entity_file.private.path), served by FileController after a vote.
+   */
+  public const string VISIBILITY_PRIVATE = 'private';
+
+  /**
    * @var string
    */
   public string $configName;
@@ -65,24 +75,68 @@ final class UploadParameters extends AustralEntityAttribute implements EntityFil
   public string $errorMimeTypes = 'file.errors.mimeTypes';
 
   /**
+   * Visibility of the files: self::VISIBILITY_PUBLIC or self::VISIBILITY_PRIVATE, null until the mapping applies the
+   * rule of the configuration (uploads.<configName>.visibility, public without it).
+   *
+   * @var string|null
+   */
+  public ?string $visibility = null;
+
+  /**
    * @param string             $configName
    * @param bool               $isRequired
    * @param array<int, string> $mimeTypes
    * @param string|null        $sizeMax
    * @param string|null        $virtualNameField
+   * @param string|null        $visibility       public or private, null: the rule of the configuration
    */
   public function __construct(
     string $configName,
     bool $isRequired = false,
     array $mimeTypes = [],
     ?string $sizeMax = null,
-    ?string $virtualNameField = null
+    ?string $virtualNameField = null,
+    ?string $visibility = null,
   ) {
     $this->configName = $configName;
     $this->isRequired = $isRequired;
     $this->mimeTypes = $mimeTypes;
     $this->sizeMax = $sizeMax;
     $this->virtualNameField = $virtualNameField;
+    if (null !== $visibility)
+    {
+      $this->setVisibility($visibility);
+    }
+  }
+
+  /**
+   * Sets the visibility of the files.
+   *
+   * @param string $visibility
+   *
+   * @return $this
+   *
+   * @throws \InvalidArgumentException when the visibility is neither public nor private
+   */
+  public function setVisibility(string $visibility): self
+  {
+    if (!\in_array($visibility, [self::VISIBILITY_PUBLIC, self::VISIBILITY_PRIVATE], true))
+    {
+      throw new \InvalidArgumentException(\sprintf('Unknown visibility "%s" of the upload parameters "%s": expected "%s" or "%s".', $visibility, $this->configName, self::VISIBILITY_PUBLIC, self::VISIBILITY_PRIVATE));
+    }
+    $this->visibility = $visibility;
+
+    return $this;
+  }
+
+  /**
+   * Whether the files are stored in the private folder.
+   *
+   * @return bool
+   */
+  public function isPrivate(): bool
+  {
+    return self::VISIBILITY_PRIVATE === $this->visibility;
   }
 
   /**

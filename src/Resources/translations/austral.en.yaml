@@ -67,5 +67,14 @@ configuration:
         size_max:                               Maximum size
         mime_types:                             MIME types accepted
         image_size:                             Size of the pictures
+        visibility:                             Visibility
         path:                                   Upload folder
+        private_path:                           Private folder
+        access_role:                            Access role (default voter)
+        x_accel_redirect:                       X-Accel-Redirect (nginx)
       unrestricted:                             "Without maximum size or accepting every MIME type (*/*): any file can be sent to the public folder. Set size.max and mimeTypes (austral_entity_file.uploads)."
+      private:
+        title:                                  Private storage (austral_entity_file.private)
+        path_unavailable:                       "The private folder does not exist or is not writable: create it outside of the public folder (with its Docker volume) and give PHP write access."
+        no_access_role:                         "Some fields are private and no access_role is set: only the voters of the project can give access to their files."
+        x_accel_redirect_disabled:              "The private files are sent by PHP: behind nginx, enable x_accel_redirect with an internal location whose alias is the private folder."

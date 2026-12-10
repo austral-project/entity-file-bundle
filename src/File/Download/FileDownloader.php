@@ -16,6 +16,7 @@ namespace Austral\EntityFileBundle\File\Download;
 use Austral\Contracts\File\FileInterface;
 use Austral\EntityBundle\Mapping\Mapping;
 use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * Austral File Download.
@@ -26,7 +27,7 @@ use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
  *
  * @final
  */
-class FileDownloader
+class FileDownloader implements ResetInterface
 {
   /**
    * @var string|null
@@ -39,6 +40,16 @@ class FileDownloader
   protected ?string $name = null;
 
   /**
+   * @var FileInterface<T>|null
+   */
+  protected ?FileInterface $object = null;
+
+  /**
+   * @var FieldFileMapping<T>|null
+   */
+  protected ?FieldFileMapping $fieldFileMapping = null;
+
+  /**
    * FileDownloader constructor.
    *
    * @param Mapping<T> $mapping
@@ -49,9 +60,9 @@ class FileDownloader
   }
 
   /**
-   * @param class-string $entityKey
-   * @param string       $fieldname
-   * @param string       $id
+   * @param string $entityKey Slugger (or class name) of the entity
+   * @param string $fieldname
+   * @param string $id
    *
    * @return $this
    *
@@ -59,6 +70,8 @@ class FileDownloader
    */
   public function init(string $entityKey, string $fieldname, string $id): FileDownloader
   {
+    $this->reset();
+
     /** @var FileInterface<T>|null $object */
     $object = $this->mapping->getObject($entityKey, $id);
     if ($object)
@@ -67,6 +80,8 @@ class FileDownloader
       $fieldFieldMapping = $this->mapping->getFieldsMappingByFieldname($object->getClassnameForMapping(), FieldFileMapping::class, $fieldname);
       if ($fieldFieldMapping)
       {
+        $this->object = $object;
+        $this->fieldFileMapping = $fieldFieldMapping;
         $this->objectFilePath = $fieldFieldMapping->getObjectFilePath($object);
         if ($this->objectFilePath && !file_exists($this->objectFilePath) && !is_file($this->objectFilePath))
         {
@@ -81,6 +96,39 @@ class FileDownloader
     }
 
     return $this;
+  }
+
+  /**
+   * Forgets the file of the previous init() (between two requests of a worker, kernel.reset).
+   *
+   * @return void
+   */
+  public function reset(): void
+  {
+    $this->objectFilePath = null;
+    $this->name = null;
+    $this->object = null;
+    $this->fieldFileMapping = null;
+  }
+
+  /**
+   * Entity of the file found by init(), null when it is not found.
+   *
+   * @return FileInterface<T>|null
+   */
+  public function getObject(): ?FileInterface
+  {
+    return $this->object;
+  }
+
+  /**
+   * Mapping of the field found by init(), null when the entity is not found.
+   *
+   * @return FieldFileMapping<T>|null
+   */
+  public function getFieldFileMapping(): ?FieldFileMapping
+  {
+    return $this->fieldFileMapping;
   }
 
   /**

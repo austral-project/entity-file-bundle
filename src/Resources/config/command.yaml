@@ -9,3 +9,15 @@ services:
       - [ setEventDispatcher, [ '@event_dispatcher' ] ]
     tags:
       - { name: console.command, command: "austral:file:compress" }
+
+  ##### Command Visibility: moves the files of the fields to the storage of their visibility
+  austral.entity_file.visibility.command:
+    class:        Austral\EntityFileBundle\Command\VisibilityCommand
+    arguments:
+      $mapping:     '@austral.entity.mapping'
+      $publicPath:  '%kernel.project_dir%/%austral.file.public.path%'
+      $privatePath: '%austral_entity_file.private.path%'
+    calls:
+      - [ setEventDispatcher, [ '@event_dispatcher' ] ]
+    tags:
+      - { name: console.command, command: "austral:entity-file:visibility" }

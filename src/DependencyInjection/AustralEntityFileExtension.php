@@ -13,10 +13,13 @@ declare(strict_types=1);
 
 namespace Austral\EntityFileBundle\DependencyInjection;
 
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Exception\ParameterNotFoundException;
 use Symfony\Component\DependencyInjection\Extension\Extension;
 use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
+use Symfony\Component\Filesystem\Path;
 
 /**
  * Austral File Entity Bundle Extension.
@@ -49,11 +52,55 @@ class AustralEntityFileExtension extends Extension
     $container->setParameter('austral_entity_file.cropper', $config['cropper']);
     $container->setParameter('austral_entity_file.image_size', $config['image_size']);
 
+    $accessRole = $config['private']['access_role'];
+    $container->setParameter('austral_entity_file.private.path', $config['private']['path']);
+    $container->setParameter('austral_entity_file.private.access_role', \is_string($accessRole) && '' !== $accessRole ? $accessRole : null);
+    $container->setParameter('austral_entity_file.private.x_accel_redirect.enabled', $config['private']['x_accel_redirect']['enabled']);
+    $container->setParameter('austral_entity_file.private.x_accel_redirect.prefix', $config['private']['x_accel_redirect']['prefix']);
+
+    // public folder defined by the project, read before parameters.yaml gives its default value
+    $projectPublicPath = $container->hasParameter('austral.file.public.path') ? $container->getParameter('austral.file.public.path') : null;
+
     $loader = new YamlFileLoader($container, new FileLocator(__DIR__.'/../Resources/config'));
     $loader->load('parameters.yaml');
+    $this->checkPrivatePath($container, \is_string($projectPublicPath) && '' !== $projectPublicPath ? $projectPublicPath : null);
     $loader->load('services.yaml');
     $loader->load('command.yaml');
     $this->loadBridges($container, $loader);
+  }
+
+  /**
+   * Early check: refuses a private folder inside the public folder of the project, whose files would be served by
+   * the web server without access control. EntityMappingListener checks again the resolved folders of each private
+   * field at runtime (environment variables, symbolic links): a path that cannot be resolved here is not checked.
+   *
+   * @param ContainerBuilder $container
+   * @param string|null      $projectPublicPath austral.file.public.path defined by the project, null: the default one
+   *
+   * @return void
+   *
+   * @throws InvalidConfigurationException when austral_entity_file.private.path is the public folder or inside it
+   */
+  protected function checkPrivatePath(ContainerBuilder $container, ?string $projectPublicPath = null): void
+  {
+    try
+    {
+      $privatePath = $container->getParameterBag()->resolveValue('%austral_entity_file.private.path%');
+      $publicPath = $container->getParameterBag()->resolveValue('%kernel.project_dir%/'.($projectPublicPath ?? '%austral.file.public.path%'));
+    }
+    catch (ParameterNotFoundException)
+    {
+      return;
+    }
+    if (!\is_string($privatePath) || !\is_string($publicPath) || !Path::isAbsolute($privatePath) || !Path::isAbsolute($publicPath))
+    {
+      return;
+    }
+
+    if (Path::isBasePath(Path::canonicalize($publicPath), Path::canonicalize($privatePath)))
+    {
+      throw new InvalidConfigurationException(\sprintf('The private folder "austral_entity_file.private.path" (%s) is inside the public folder of the project (%s): its files would be served without access control. Choose a folder outside of it, for example "%%kernel.project_dir%%/storage".', $privatePath, $publicPath));
+    }
   }
 
   /**

@@ -1,0 +1,833 @@
+<?php
+
+/*
+ * This file is part of the Austral EntityFile Bundle package.
+ *
+ * (c) Austral <support@austral.dev>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+declare(strict_types=1);
+
+namespace Austral\EntityFileBundle\Tests\Controller;
+
+use Austral\EntityBundle\Mapping\EntityMapping;
+use Austral\EntityBundle\Mapping\Mapping;
+use Austral\EntityFileBundle\Attribute\Path;
+use Austral\EntityFileBundle\Attribute\UploadParameters;
+use Austral\EntityFileBundle\Configuration\UploadsConfiguration;
+use Austral\EntityFileBundle\Controller\FileController;
+use Austral\EntityFileBundle\File\Compression\Compression;
+use Austral\EntityFileBundle\File\Cropper\Cropper;
+use Austral\EntityFileBundle\File\Download\FileDownloader;
+use Austral\EntityFileBundle\File\Image\Image;
+use Austral\EntityFileBundle\File\Image\ImageRender;
+use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
+use Austral\EntityFileBundle\Security\PrivateFile;
+use Austral\EntityFileBundle\Security\PrivateFileVoter;
+use Austral\EntityFileBundle\Tests\Fixtures\DocumentEntity;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
+use Symfony\Component\Security\Core\Exception\AccessDeniedException;
+
+/**
+ * Thumbnails and downloads of the public and private fields, with real files in a temporary folder: vote before
+ * any file is read, private cache, X-Accel-Redirect, 404 without any path, public cache and 304.
+ *
+ * @author Matthieu Beurel <matthieu@austral.dev>
+ */
+#[CoversClass(FileController::class)]
+final class FileControllerTest extends TestCase
+{
+  private const string ID = '42';
+
+  private const string PDF_VALUE = 'contract__UNIQID__abc.pdf';
+
+  private const string PNG_VALUE = 'photo__UNIQID__abc.png';
+
+  /**
+   * 1x1 PNG image.
+   */
+  private const string PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+  /**
+   * Access role of the private files.
+   */
+  private const string ROLE = 'ROLE_ADMIN_ACCESS';
+
+  /**
+   * @var string
+   */
+  private string $root;
+
+  /**
+   * Number of entities loaded by the mapping.
+   *
+   * @var int
+   */
+  private int $objectLoads = 0;
+
+  protected function setUp(): void
+  {
+    $this->root = sys_get_temp_dir().'/austral-entity-file-controller-'.bin2hex(random_bytes(6));
+    foreach (['public', 'storage'] as $storage)
+    {
+      mkdir("{$this->root}/{$storage}/uploads/document_entity/document", 0o777, true);
+      file_put_contents("{$this->root}/{$storage}/uploads/document_entity/document/".self::PDF_VALUE, "%PDF-1.4\n%Austral test\n");
+      file_put_contents("{$this->root}/{$storage}/uploads/document_entity/document/".self::PNG_VALUE, (string) base64_decode(self::PNG, true));
+    }
+  }
+
+  protected function tearDown(): void
+  {
+    $filesystem = new Filesystem();
+    $filesystem->remove($this->root);
+  }
+
+  // Private: access control
+
+  public function testAPrivateDownloadIsRefusedWhenNoVoterGrants(): void
+  {
+    $checker = $this->createMock(AuthorizationCheckerInterface::class);
+    $checker->expects(self::once())->method('isGranted')->willReturn(false);
+    $controller = $this->controller('private', self::PDF_VALUE, $checker);
+
+    try
+    {
+      $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'contract');
+      self::fail('The access must be denied.');
+    }
+    catch (\Throwable $exception)
+    {
+      self::assertInstanceOf(AccessDeniedException::class, $exception);
+      self::assertSame([PrivateFileVoter::ATTRIBUTE], $exception->getAttributes());
+      self::assertInstanceOf(PrivateFile::class, $exception->getSubject());
+      self::assertStringNotContainsString($this->root, $exception->getMessage());
+    }
+  }
+
+  public function testAPrivateThumbnailIsRefusedWhenNoVoterGrants(): void
+  {
+    $checker = $this->createStub(AuthorizationCheckerInterface::class);
+    $checker->method('isGranted')->willReturn(false);
+    $controller = $this->controller('private', self::PNG_VALUE, $checker);
+
+    $this->expectException(AccessDeniedException::class);
+
+    $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+  }
+
+  public function testTheAccessIsRefusedBeforeTheFileIsLookedFor(): void
+  {
+    $checker = $this->createStub(AuthorizationCheckerInterface::class);
+    $checker->method('isGranted')->willReturn(false);
+    $controller = $this->controller('private', 'missing__UNIQID__abc.pdf', $checker);
+
+    $this->expectException(AccessDeniedException::class);
+
+    $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'missing');
+  }
+
+  public function testAPrivateDownloadIsRefusedWithoutTheSecurityComponent(): void
+  {
+    $logger = $this->createMock(LoggerInterface::class);
+    $logger->expects(self::once())->method('warning');
+    $controller = $this->controller('private', self::PDF_VALUE, null, $logger);
+
+    $this->expectException(AccessDeniedHttpException::class);
+
+    $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'contract');
+  }
+
+  public function testAPrivateThumbnailIsRefusedWithoutTheSecurityComponent(): void
+  {
+    $controller = $this->controller('private', self::PNG_VALUE, null);
+
+    $this->expectException(AccessDeniedHttpException::class);
+
+    $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+  }
+
+  public function testThePrivateFileOfTheVoteForADownload(): void
+  {
+    $subjects = [];
+    $controller = $this->controller('private', self::PDF_VALUE, $this->grantingChecker($subjects));
+
+    $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'contract');
+
+    self::assertCount(1, $subjects);
+    self::assertTrue($subjects[0]->isDownload());
+    self::assertSame('document', $subjects[0]->fieldname);
+    self::assertSame(self::ID, $subjects[0]->object->getId());
+    self::assertTrue($subjects[0]->fieldFileMapping->isPrivate());
+  }
+
+  public function testThePrivateFileOfTheVoteForAThumbnail(): void
+  {
+    $subjects = [];
+    $controller = $this->controller('private', self::PNG_VALUE, $this->grantingChecker($subjects));
+
+    $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize');
+
+    self::assertCount(1, $subjects);
+    self::assertFalse($subjects[0]->isDownload());
+    self::assertSame('original', $subjects[0]->type);
+    self::assertSame('resize', $subjects[0]->mode);
+    self::assertNull($subjects[0]->width);
+    self::assertNull($subjects[0]->height);
+  }
+
+  // Private: responses
+
+  public function testAGrantedPrivateDownloadIsSentByPhp(): void
+  {
+    $subjects = [];
+    $controller = $this->controller('private', self::PDF_VALUE, $this->grantingChecker($subjects));
+
+    $response = $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'contract');
+
+    self::assertInstanceOf(BinaryFileResponse::class, $response);
+    self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+    self::assertSame(realpath("{$this->root}/storage/uploads/document_entity/document/".self::PDF_VALUE), $response->getFile()->getRealPath());
+    self::assertPrivateHeaders($response);
+    self::assertStringStartsWith('attachment;', (string) $response->headers->get('Content-Disposition'));
+    self::assertStringContainsString('contract.pdf', (string) $response->headers->get('Content-Disposition'));
+    self::assertSame('application/pdf', $response->headers->get('Content-Type'));
+    self::assertSame('File Transfer', $response->headers->get('Content-Description'));
+    self::assertFalse($response->headers->has('X-Accel-Redirect'));
+  }
+
+  public function testAGrantedPrivateThumbnailIsSentInline(): void
+  {
+    $subjects = [];
+    $controller = $this->controller('private', self::PNG_VALUE, $this->grantingChecker($subjects));
+
+    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+
+    self::assertInstanceOf(BinaryFileResponse::class, $response);
+    self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+    self::assertPrivateHeaders($response);
+    self::assertStringStartsWith('inline;', (string) $response->headers->get('Content-Disposition'));
+    self::assertSame('image/png', $response->headers->get('Content-Type'));
+    self::assertSame('Generate', $response->headers->get('Austral'));
+    $realPath = (string) $response->getFile()->getRealPath();
+    self::assertTrue(FieldFileMapping::isPathInside($realPath, (string) realpath("{$this->root}/storage")), 'A private thumbnail stays in the private folder.');
+  }
+
+  public function testAGrantedPrivateDownloadIsSentByNginxWithXAccelRedirect(): void
+  {
+    $subjects = [];
+    $controller = $this->controller('private', self::PDF_VALUE, $this->grantingChecker($subjects), xAccelRedirectEnabled: true);
+
+    $response = $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'contract');
+
+    self::assertNotInstanceOf(BinaryFileResponse::class, $response);
+    self::assertSame('', $response->getContent());
+    self::assertSame('/protected-uploads/uploads/document_entity/document/'.self::PDF_VALUE, $response->headers->get('X-Accel-Redirect'));
+    self::assertPrivateHeaders($response);
+    self::assertStringStartsWith('attachment;', (string) $response->headers->get('Content-Disposition'));
+    self::assertSame('application/pdf', $response->headers->get('Content-Type'));
+  }
+
+  public function testAGrantedPrivateThumbnailIsSentByNginxWithXAccelRedirect(): void
+  {
+    $subjects = [];
+    $controller = $this->controller('private', self::PNG_VALUE, $this->grantingChecker($subjects), xAccelRedirectEnabled: true, xAccelRedirectPrefix: '/internal/');
+
+    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+
+    self::assertSame('', $response->getContent());
+    self::assertStringStartsWith('/internal/', (string) $response->headers->get('X-Accel-Redirect'));
+    self::assertStringNotContainsString('//', (string) $response->headers->get('X-Accel-Redirect'));
+    self::assertStringNotContainsString($this->root, (string) $response->headers->get('X-Accel-Redirect'), 'A path relative to the private folder.');
+    self::assertPrivateHeaders($response);
+    self::assertStringStartsWith('inline;', (string) $response->headers->get('Content-Disposition'));
+  }
+
+  public function testEachSegmentOfTheXAccelRedirectPathIsUrlEncoded(): void
+  {
+    $value = 'my contract?#%__UNIQID__abc.pdf';
+    file_put_contents("{$this->root}/storage/uploads/document_entity/document/{$value}", "%PDF-1.4\n");
+    $subjects = [];
+    $controller = $this->controller('private', $value, $this->grantingChecker($subjects), xAccelRedirectEnabled: true);
+
+    $response = $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'my contract');
+
+    self::assertSame('/protected-uploads/uploads/document_entity/document/'.rawurlencode($value), $response->headers->get('X-Accel-Redirect'));
+    self::assertSame('/protected-uploads/uploads/document_entity/document/my%20contract%3F%23%25__UNIQID__abc.pdf', $response->headers->get('X-Accel-Redirect'));
+  }
+
+  public function testAPrivateFileOutsideOfThePrivateFolderIsSentByPhp(): void
+  {
+    $subjects = [];
+    $controller = $this->controller('private', self::PDF_VALUE, $this->grantingChecker($subjects), xAccelRedirectEnabled: true, privatePath: "{$this->root}/other-storage");
+
+    $response = $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'contract');
+
+    self::assertInstanceOf(BinaryFileResponse::class, $response);
+    self::assertFalse($response->headers->has('X-Accel-Redirect'));
+    self::assertPrivateHeaders($response);
+  }
+
+  // Private: not found, answered as a refusal without the access role (the ids cannot be enumerated)
+
+  /**
+   * @return iterable<string, array{string, string|null, bool}>
+   */
+  public static function privateFilesNotFound(): iterable
+  {
+    foreach (['thumbnail', 'download'] as $action)
+    {
+      yield "{$action}, unknown entity" => [$action, self::PDF_VALUE, false];
+      yield "{$action}, empty field" => [$action, null, true];
+    }
+  }
+
+  #[DataProvider('privateFilesNotFound')]
+  public function testAPrivateFileNotFoundIsARefusalWithoutTheAccessRole(string $action, ?string $value, bool $withObject): void
+  {
+    $attributes = [];
+    $subjects = [];
+    $controller = $this->controller('private', $value, $this->checker(true, false, $attributes, $subjects), withObject: $withObject);
+
+    $exception = self::thrown(self::action($action), $controller);
+
+    self::assertInstanceOf(AccessDeniedException::class, $exception);
+    self::assertSame([PrivateFileVoter::ATTRIBUTE], $exception->getAttributes());
+    self::assertNull($exception->getSubject());
+    self::assertSame([], $subjects, 'AUSTRAL_FILE_ACCESS is never voted.');
+    self::assertNotContains(PrivateFileVoter::ATTRIBUTE, $attributes);
+    self::assertContains(self::ROLE, $attributes);
+  }
+
+  #[DataProvider('privateFilesNotFound')]
+  public function testAPrivateFileNotFoundIsA404WithTheAccessRole(string $action, ?string $value, bool $withObject): void
+  {
+    $attributes = [];
+    $subjects = [];
+    $controller = $this->controller('private', $value, $this->checker(true, true, $attributes, $subjects), withObject: $withObject);
+
+    $this->assertNotFoundWithoutPath(self::action($action), $controller);
+    self::assertSame([], $subjects, 'AUSTRAL_FILE_ACCESS is never voted.');
+    self::assertNotContains(PrivateFileVoter::ATTRIBUTE, $attributes);
+  }
+
+  #[DataProvider('privateFilesNotFound')]
+  public function testAPrivateFileNotFoundIsARefusalWithoutTheSecurityComponent(string $action, ?string $value, bool $withObject): void
+  {
+    $controller = $this->controller('private', $value, null, withObject: $withObject);
+
+    self::assertInstanceOf(AccessDeniedHttpException::class, self::thrown(self::action($action), $controller));
+  }
+
+  /**
+   * @return iterable<string, array{string, string|null, bool, string|null}>
+   */
+  public static function privateFilesNotFoundWithoutAccessRole(): iterable
+  {
+    foreach (self::privateFilesNotFound() as $name => $case)
+    {
+      yield "{$name}, null role" => [...$case, null];
+      yield "{$name}, empty role" => [...$case, ''];
+    }
+  }
+
+  #[DataProvider('privateFilesNotFoundWithoutAccessRole')]
+  public function testWithoutAccessRoleConfiguredAPrivateFileNotFoundIsAlwaysARefusal(string $action, ?string $value, bool $withObject, ?string $accessRole): void
+  {
+    $attributes = [];
+    $subjects = [];
+    // the checker grants the role: without access role configured, it is never asked
+    $controller = $this->controller('private', $value, $this->checker(true, true, $attributes, $subjects), withObject: $withObject, accessRole: $accessRole);
+
+    self::assertInstanceOf(AccessDeniedException::class, self::thrown(self::action($action), $controller));
+    self::assertSame([], $attributes);
+  }
+
+  public function testAMissingPrivateFileIsA404WithALogForTheAccessRole(): void
+  {
+    $attributes = [];
+    $subjects = [];
+    $logger = $this->createMock(LoggerInterface::class);
+    $logger->expects(self::once())->method('log')->with(LogLevel::ERROR, self::stringContains('missing from the private folder'), self::anything());
+    $controller = $this->controller('private', 'missing__UNIQID__abc.pdf', $this->checker(true, true, $attributes, $subjects), $logger);
+
+    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'missing'), $controller);
+    self::assertCount(1, $subjects, 'Voted before looking for the file.');
+  }
+
+  public function testAMissingPrivateFileIsARefusalWithoutTheAccessRole(): void
+  {
+    $subjects = [];
+    $logger = $this->createMock(LoggerInterface::class);
+    $logger->expects(self::once())->method('log')->with(LogLevel::ERROR, self::stringContains('Answered as a refusal.'), self::anything());
+    $controller = $this->controller('private', 'missing__UNIQID__abc.pdf', $this->grantingChecker($subjects), $logger);
+
+    $exception = self::thrown(static fn (FileController $controller) => $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'missing'), $controller);
+
+    self::assertInstanceOf(AccessDeniedException::class, $exception);
+  }
+
+  public function testAPrivateFileStillInThePublicFolderIsA404ForTheAccessRole(): void
+  {
+    $attributes = [];
+    $subjects = [];
+    $controller = $this->controller('private', self::PNG_VALUE, $this->checker(true, true, $attributes, $subjects));
+    $filesystem = new Filesystem();
+    $filesystem->remove("{$this->root}/storage/uploads/document_entity/document/".self::PNG_VALUE);
+
+    $this->assertNotFoundWithoutPath(self::action('thumbnail'), $controller);
+  }
+
+  /**
+   * @return iterable<string, array{string}>
+   */
+  public static function visibilities(): iterable
+  {
+    yield 'public' => ['public'];
+    yield 'private' => ['private'];
+  }
+
+  #[DataProvider('visibilities')]
+  public function testAnUnknownFieldIsA404(string $visibility): void
+  {
+    $attributes = [];
+    $subjects = [];
+    $controller = $this->controller($visibility, self::PNG_VALUE, $this->checker(true, false, $attributes, $subjects), withField: false);
+
+    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'unknown'), $controller);
+    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->download(Request::create('/download'), 'document_entity', 'unknown', self::ID, 'contract'), $controller);
+    self::assertSame([], $attributes, 'Nothing is voted.');
+  }
+
+  public function testAnUnknownEntityOfAPublicFieldIsA404(): void
+  {
+    $controller = $this->controller('public', self::PNG_VALUE, null, withObject: false);
+
+    $this->assertNotFoundWithoutPath(self::action('thumbnail'), $controller);
+    $this->assertNotFoundWithoutPath(self::action('download'), $controller);
+  }
+
+  // Thumbnail: ?force and bounds
+
+  /**
+   * @return iterable<string, array{bool, bool, bool}>
+   */
+  public static function forces(): iterable
+  {
+    yield 'ignored without debug nor role' => [false, false, false];
+    yield 'honoured in debug' => [true, false, true];
+    yield 'honoured with the access role' => [false, true, true];
+    yield 'honoured in debug with the access role' => [true, true, true];
+  }
+
+  #[DataProvider('forces')]
+  public function testForceRegeneratesOnlyInDebugOrWithTheAccessRole(bool $debug, bool $hasRole, bool $regenerated): void
+  {
+    $thumbnailFolder = "{$this->root}/public/thumbnail/document_entity/".self::ID.'/document/original/resize-ratio/x';
+    mkdir($thumbnailFolder, 0o777, true);
+    file_put_contents("{$thumbnailFolder}/photo.png", 'stale thumbnail');
+    touch("{$thumbnailFolder}/photo.png", 1700000000);
+    $attributes = [];
+    $subjects = [];
+    $controller = $this->controller('public', self::PNG_VALUE, $this->checker(false, $hasRole, $attributes, $subjects), debug: $debug);
+
+    $response = $controller->thumbnail(Request::create('/thumbnail', 'GET', ['force' => '1']), 'document_entity', self::ID, 'document', 'original', 'resize', null, null, 'photo', 'png');
+
+    self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+    self::assertSame($regenerated ? (string) base64_decode(self::PNG, true) : 'stale thumbnail', $response->getContent());
+  }
+
+  public function testWithoutForceTheThumbnailIsNotRegeneratedNorTheRoleAsked(): void
+  {
+    $thumbnailFolder = "{$this->root}/public/thumbnail/document_entity/".self::ID.'/document/original/resize-ratio/x';
+    mkdir($thumbnailFolder, 0o777, true);
+    file_put_contents("{$thumbnailFolder}/photo.png", 'stale thumbnail');
+    $attributes = [];
+    $subjects = [];
+    $controller = $this->controller('public', self::PNG_VALUE, $this->checker(false, true, $attributes, $subjects), debug: true);
+
+    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize', null, null, 'photo', 'png');
+
+    self::assertSame('stale thumbnail', $response->getContent());
+    self::assertSame([], $attributes);
+  }
+
+  /**
+   * @return iterable<string, array{string, int|null, int|null}>
+   */
+  public static function dimensionsOutOfBounds(): iterable
+  {
+    foreach (['public', 'private'] as $visibility)
+    {
+      yield "{$visibility}, width too large" => [$visibility, 4001, null];
+      yield "{$visibility}, height too large" => [$visibility, null, 4001];
+      yield "{$visibility}, negative width" => [$visibility, -1, null];
+      yield "{$visibility}, negative height" => [$visibility, 300, -20];
+    }
+  }
+
+  #[DataProvider('dimensionsOutOfBounds')]
+  public function testADimensionOutOfBoundsIsA404BeforeAnyVoteOrLoading(string $visibility, ?int $width, ?int $height): void
+  {
+    $checker = $this->createMock(AuthorizationCheckerInterface::class);
+    $checker->expects(self::never())->method('isGranted');
+    $controller = $this->controller($visibility, self::PNG_VALUE, $checker);
+
+    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(Request::create('/thumbnail', 'GET', ['force' => '1']), 'document_entity', self::ID, 'document', 'original', 'resize', $width, $height), $controller);
+    self::assertSame(0, $this->objectLoads, 'The entity is not loaded.');
+  }
+
+  /**
+   * @return iterable<string, array{int|null, int|null, string}>
+   */
+  public static function dimensionsInBounds(): iterable
+  {
+    yield 'maximum width' => [4000, null, '4000x'];
+    yield 'minimum width, maximum height' => [1, 4000, '1x4000'];
+    yield 'zero: not given' => [0, 0, 'x'];
+    yield 'null: not given' => [null, null, 'x'];
+  }
+
+  #[DataProvider('dimensionsInBounds')]
+  public function testADimensionInBoundsIsAccepted(?int $width, ?int $height, string $sizeFolder): void
+  {
+    $thumbnailFolder = "{$this->root}/public/thumbnail/document_entity/".self::ID."/document/original/resize-ratio/{$sizeFolder}";
+    mkdir($thumbnailFolder, 0o777, true);
+    file_put_contents("{$thumbnailFolder}/photo.png", (string) base64_decode(self::PNG, true));
+    $controller = $this->controller('public', self::PNG_VALUE, null);
+
+    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize', $width, $height, 'photo', 'png');
+
+    self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+    self::assertSame((string) base64_decode(self::PNG, true), $response->getContent());
+  }
+
+  #[DataProvider('dimensionsInBounds')]
+  public function testThePrivateFileOfTheVoteHasTheDimensionsGiven(?int $width, ?int $height, string $sizeFolder): void
+  {
+    $subjects = [];
+    $thumbnailFolder = "{$this->root}/storage/thumbnail/document_entity/".self::ID."/document/original/resize-ratio/{$sizeFolder}";
+    mkdir($thumbnailFolder, 0o777, true);
+    file_put_contents("{$thumbnailFolder}/photo.png", (string) base64_decode(self::PNG, true));
+    $controller = $this->controller('private', self::PNG_VALUE, $this->grantingChecker($subjects));
+
+    $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize', $width, $height, 'photo', 'png');
+
+    self::assertCount(1, $subjects);
+    self::assertSame($width ?: null, $subjects[0]->width);
+    self::assertSame($height ?: null, $subjects[0]->height);
+  }
+
+  // Public
+
+  public function testAPublicThumbnailKeepsItsPublicCache(): void
+  {
+    $controller = $this->controller('public', self::PNG_VALUE, null);
+
+    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+
+    self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+    self::assertSame((string) base64_decode(self::PNG, true), $response->getContent());
+    self::assertTrue($response->headers->hasCacheControlDirective('public'));
+    self::assertFalse($response->headers->hasCacheControlDirective('private'));
+    self::assertSame(31536000, $response->getMaxAge());
+    self::assertTrue($response->headers->hasCacheControlDirective('must-revalidate'));
+    self::assertNotNull($response->getEtag());
+    self::assertNotNull($response->getLastModified());
+    self::assertSame('image/png', $response->headers->get('Content-Type'));
+    self::assertSame('*', $response->headers->get('Access-Control-Allow-Origin'));
+    self::assertNotNull($response->headers->get('Access-Control-Expose-Headers'));
+    self::assertSame('Generate', $response->headers->get('Austral'));
+    self::assertFalse($response->headers->has('X-Accel-Redirect'));
+    self::assertPublicThumbnailHeaders($response);
+  }
+
+  public function testAPublicThumbnailNotModifiedIsA304(): void
+  {
+    $lastModified = 1700000000;
+    $thumbnailFolder = "{$this->root}/public/thumbnail/document_entity/".self::ID.'/document/original/resize-ratio/x';
+    mkdir($thumbnailFolder, 0o777, true);
+    file_put_contents("{$thumbnailFolder}/photo.png", (string) base64_decode(self::PNG, true));
+    touch("{$thumbnailFolder}/photo.png", $lastModified);
+    $etag = 'W/"'.md5((string) $lastModified).'"';
+    $controller = $this->controller('public', self::PNG_VALUE, null);
+
+    $request = Request::create('/thumbnail');
+    $request->headers->set('If-None-Match', $etag);
+    $response = $controller->thumbnail($request, 'document_entity', self::ID, 'document', 'original', 'resize', null, null, 'photo', 'png');
+
+    self::assertSame(Response::HTTP_NOT_MODIFIED, $response->getStatusCode());
+    self::assertEmpty($response->getContent());
+    self::assertSame($etag, $response->getEtag());
+    self::assertPublicThumbnailHeaders($response);
+
+    $request = Request::create('/thumbnail');
+    $request->headers->set('If-None-Match', 'W/"other"');
+    $response = $controller->thumbnail($request, 'document_entity', self::ID, 'document', 'original', 'resize', null, null, 'photo', 'png');
+
+    self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+    self::assertSame((string) base64_decode(self::PNG, true), $response->getContent());
+    self::assertPublicThumbnailHeaders($response);
+  }
+
+  public function testAPublicDownload(): void
+  {
+    $controller = $this->controller('public', self::PDF_VALUE, null);
+
+    $response = $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'contract');
+
+    self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+    self::assertSame("%PDF-1.4\n%Austral test\n", $response->getContent());
+    self::assertStringStartsWith('attachment;', (string) $response->headers->get('Content-Disposition'));
+    self::assertStringContainsString('contract.pdf', (string) $response->headers->get('Content-Disposition'));
+    self::assertSame('File Transfer', $response->headers->get('Content-Description'));
+    self::assertTrue($response->headers->hasCacheControlDirective('must-revalidate'));
+    self::assertSecurityHeaders($response);
+    self::assertFalse($response->headers->has('Access-Control-Allow-Origin'));
+  }
+
+  public function testAMissingPublicFileIsA404(): void
+  {
+    $controller = $this->controller('public', 'missing__UNIQID__abc.pdf', null);
+
+    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'missing'), $controller);
+  }
+
+  /**
+   * @return iterable<string, array{string, string, string, string}>
+   */
+  public static function valuesLeavingTheFolder(): iterable
+  {
+    yield 'value ..' => ['original', 'resize', '..', 'png'];
+    yield 'value with a slash' => ['original', 'resize', '../../../uploads/document_entity/document/photo__UNIQID__abc', 'png'];
+    yield 'value with a backslash' => ['original', 'resize', '..\\photo', 'png'];
+    yield 'extension with a slash' => ['original', 'resize', 'photo', 'png/../../x'];
+    yield 'type ..' => ['..', 'resize', 'photo', 'png'];
+    yield 'mode with a slash' => ['original', 'resize/../..', 'photo', 'png'];
+    yield 'value .' => ['original', 'resize', '.', 'png'];
+    yield 'value with a question mark' => ['original', 'resize', 'photo?x', 'png'];
+    yield 'value with a percent' => ['original', 'resize', 'photo%2F..', 'png'];
+    yield 'value with a hash' => ['original', 'resize', 'photo#x', 'png'];
+    yield 'value with a null byte' => ['original', 'resize', "photo\0", 'png'];
+    yield 'value with a new line' => ['original', 'resize', "photo\nx", 'png'];
+    yield 'value with a delete character' => ['original', 'resize', "photo\x7f", 'png'];
+    yield 'extension with a control character' => ['original', 'resize', 'photo', "png\t"];
+  }
+
+  #[DataProvider('valuesLeavingTheFolder')]
+  public function testAValueOfTheUrlNeverBuildsAPathOutsideOfTheFolder(string $type, string $mode, string $value, string $extension): void
+  {
+    $controller = $this->controller('public', self::PNG_VALUE, null);
+
+    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', $type, $mode, null, null, $value, $extension), $controller);
+  }
+
+  /**
+   * Cache-Control private (never public), no MIME sniffing, restrictive Content-Security-Policy, no CORS.
+   */
+  private static function assertPrivateHeaders(Response $response): void
+  {
+    self::assertSecurityHeaders($response);
+    self::assertTrue($response->headers->hasCacheControlDirective('private'));
+    self::assertFalse($response->headers->hasCacheControlDirective('public'));
+    self::assertFalse($response->headers->hasCacheControlDirective('max-age'));
+    self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+    self::assertFalse($response->headers->has('Access-Control-Allow-Origin'));
+    self::assertFalse($response->headers->has('Access-Control-Expose-Headers'));
+  }
+
+  /**
+   * No MIME sniffing and the restrictive Content-Security-Policy of the controller, on every file sent.
+   */
+  private static function assertSecurityHeaders(Response $response): void
+  {
+    $contentSecurityPolicy = new \ReflectionClassConstant(FileController::class, 'CONTENT_SECURITY_POLICY');
+    self::assertSame($contentSecurityPolicy->getValue(), $response->headers->get('Content-Security-Policy'));
+    self::assertStringContainsString("default-src 'none'", (string) $response->headers->get('Content-Security-Policy'));
+    self::assertStringContainsString('sandbox', (string) $response->headers->get('Content-Security-Policy'));
+    self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+  }
+
+  /**
+   * Public cache and CORS of a public thumbnail.
+   */
+  private static function assertPublicThumbnailHeaders(Response $response): void
+  {
+    self::assertSecurityHeaders($response);
+    self::assertTrue($response->headers->hasCacheControlDirective('public'));
+    self::assertFalse($response->headers->hasCacheControlDirective('private'));
+    self::assertSame(31536000, $response->getMaxAge());
+    self::assertTrue($response->headers->hasCacheControlDirective('must-revalidate'));
+    self::assertSame('*', $response->headers->get('Access-Control-Allow-Origin'));
+    self::assertNotNull($response->headers->get('Access-Control-Expose-Headers'));
+  }
+
+  /**
+   * Thumbnail or download of the field "document" of the entity 42.
+   *
+   * @return \Closure(FileController<object>): Response
+   */
+  private static function action(string $action): \Closure
+  {
+    if ('thumbnail' === $action)
+    {
+      return static fn (FileController $controller): Response => $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+    }
+
+    return static fn (FileController $controller): Response => $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'contract');
+  }
+
+  /**
+   * The exception thrown by an action of the controller.
+   *
+   * @param \Closure(FileController<object>): Response $action
+   * @param FileController<object>                     $controller
+   */
+  private static function thrown(\Closure $action, FileController $controller): \Throwable
+  {
+    try
+    {
+      $action($controller);
+    }
+    catch (\Throwable $exception)
+    {
+      return $exception;
+    }
+    self::fail('An exception is expected.');
+  }
+
+  /**
+   * @param \Closure(FileController<object>): Response $action
+   * @param FileController<object>                     $controller
+   */
+  private function assertNotFoundWithoutPath(\Closure $action, FileController $controller): void
+  {
+    try
+    {
+      $action($controller);
+      self::fail('A 404 is expected.');
+    }
+    catch (NotFoundHttpException $exception)
+    {
+      self::assertSame('File not found.', $exception->getMessage());
+      self::assertStringNotContainsString($this->root, $exception->getMessage());
+    }
+  }
+
+  /**
+   * Authorization checker that grants AUSTRAL_FILE_ACCESS, without the access role, and keeps the subjects of the votes.
+   *
+   * @param list<PrivateFile<object>> $subjects
+   */
+  private function grantingChecker(array &$subjects): AuthorizationCheckerInterface
+  {
+    $attributes = [];
+
+    return $this->checker(true, false, $attributes, $subjects);
+  }
+
+  /**
+   * Authorization checker: AUSTRAL_FILE_ACCESS on a PrivateFile granted or not, the access role (self::ROLE)
+   * granted or not; keeps the attributes asked and the subjects of the votes on AUSTRAL_FILE_ACCESS.
+   *
+   * @param list<mixed>               $attributes
+   * @param list<PrivateFile<object>> $subjects
+   */
+  private function checker(bool $grantsFile, bool $hasRole, array &$attributes, array &$subjects): AuthorizationCheckerInterface
+  {
+    $checker = $this->createStub(AuthorizationCheckerInterface::class);
+    $checker->method('isGranted')->willReturnCallback(static function (mixed $attribute, mixed $subject = null) use ($grantsFile, $hasRole, &$attributes, &$subjects): bool {
+      $attributes[] = $attribute;
+      if (PrivateFileVoter::ATTRIBUTE === $attribute && $subject instanceof PrivateFile)
+      {
+        $subjects[] = $subject;
+
+        return $grantsFile;
+      }
+
+      return self::ROLE === $attribute && null === $subject && $hasRole;
+    });
+
+    return $checker;
+  }
+
+  /**
+   * Controller with a real ImageRender and FileDownloader on the field "document" of the entity 42.
+   *
+   * @param string      $visibility  public: files in public/, private: files in storage/
+   * @param string|null $value       Stored file name of the field
+   * @param bool        $withObject  Whether the entity 42 exists
+   * @param bool        $withField   Whether the field is mapped
+   * @param string|null $privatePath Private folder, storage/ when null
+   * @param bool        $debug       kernel.debug
+   * @param string|null $accessRole  austral_entity_file.private.access_role
+   *
+   * @return FileController<object>
+   */
+  private function controller(
+    string $visibility,
+    ?string $value,
+    ?AuthorizationCheckerInterface $authorizationChecker,
+    ?LoggerInterface $logger = null,
+    bool $xAccelRedirectEnabled = false,
+    string $xAccelRedirectPrefix = '/protected-uploads',
+    bool $withObject = true,
+    bool $withField = true,
+    ?string $privatePath = null,
+    bool $debug = false,
+    ?string $accessRole = self::ROLE,
+  ): FileController {
+    $storage = 'private' === $visibility ? "{$this->root}/storage" : "{$this->root}/public";
+    $uploadParameters = new UploadParameters('default_file', false, [], null, null, $visibility);
+    $uploadParameters->keyname = 'document';
+    /** @var FieldFileMapping<DocumentEntity> $fieldFileMapping */
+    $fieldFileMapping = new FieldFileMapping($uploadParameters, new Path("{$storage}/uploads/document_entity", "{$storage}/thumbnail/document_entity"));
+    $entityMapping = new EntityMapping(DocumentEntity::class, 'document_entity');
+    $entityMapping->addFieldMapping('document', $fieldFileMapping);
+
+    $object = new DocumentEntity();
+    $object->setId(self::ID);
+    $object->setDocument($value);
+
+    $mapping = $this->createStub(Mapping::class);
+    $mapping->method('getObject')->willReturnCallback(function () use ($withObject, $object): ?DocumentEntity {
+      ++$this->objectLoads;
+
+      return $withObject ? $object : null;
+    });
+    $mapping->method('getFieldsMappingByFieldname')->willReturn($withField ? $fieldFileMapping : null);
+
+    $imageRender = new ImageRender(
+      $mapping,
+      $this->createStub(Image::class),
+      $this->createStub(UploadsConfiguration::class),
+      $this->createStub(Cropper::class),
+      $this->createStub(Compression::class),
+    );
+
+    return new FileController(
+      $imageRender,
+      new FileDownloader($mapping),
+      $authorizationChecker,
+      $logger,
+      $privatePath ?? "{$this->root}/storage",
+      $xAccelRedirectEnabled,
+      $xAccelRedirectPrefix,
+      $debug,
+      $accessRole,
+    );
+  }
+}

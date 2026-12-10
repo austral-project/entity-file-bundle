@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Austral\EntityFileBundle\DependencyInjection;
 
+use Austral\EntityFileBundle\Attribute\UploadParameters;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
@@ -53,7 +54,51 @@ class Configuration implements ConfigurationInterface
     $uploadsProto = $children->arrayNode('uploads')->defaultValue($this->getUploadsDefault())->arrayPrototype();
     $this->buildUploadsNode($uploadsProto);
 
+    // private storage
+    $private = $children->arrayNode('private')->addDefaultsIfNotSet();
+    $this->buildPrivateNode($private);
+
     return $treeBuilder;
+  }
+
+  /**
+   * Private storage of the files of the fields with the "private" visibility: served by FileController after a vote
+   * of the security voters (PrivateFileVoter), never by the web server directly.
+   *
+   * @param ArrayNodeDefinition $node
+   *
+   * @return ArrayNodeDefinition
+   */
+  protected function buildPrivateNode(ArrayNodeDefinition $node): ArrayNodeDefinition
+  {
+    $children = $node->children();
+    $children->scalarNode('path')
+      ->info('Root folder of the private files (uploads/ and thumbnail/), outside of the public folder and of var/.')
+      ->defaultValue('%kernel.project_dir%/storage')
+      ->cannotBeEmpty()
+      ->end();
+    $children->scalarNode('access_role')
+      ->info('Role granted by the default voter (role hierarchy applied); null: the default voter always abstains.')
+      ->defaultValue('ROLE_ADMIN_ACCESS')
+      ->end();
+
+    $xAccelRedirect = $children->arrayNode('x_accel_redirect')->addDefaultsIfNotSet();
+    $xAccelRedirectChildren = $xAccelRedirect->children();
+    $xAccelRedirectChildren->booleanNode('enabled')
+      ->info('Lets nginx send the private files (X-Accel-Redirect header) instead of PHP.')
+      ->defaultFalse()
+      ->end();
+    $xAccelRedirectChildren->scalarNode('prefix')
+      ->info('Internal nginx location whose alias is the private folder.')
+      ->defaultValue('/protected-uploads')
+      ->cannotBeEmpty()
+      ->validate()
+        ->ifTrue(static fn (mixed $value): bool => !\is_string($value) || !str_starts_with($value, '/'))
+        ->thenInvalid('The prefix of x_accel_redirect must start with "/", %s given.')
+      ->end()
+      ->end();
+
+    return $node;
   }
 
   /**
@@ -139,6 +184,12 @@ class Configuration implements ConfigurationInterface
     $errorsChildren = $errors->children();
     $errorsChildren->scalarNode('maxSize')->end();
     $errorsChildren->scalarNode('mimeTypes')->end();
+
+    // visibility: absent = public
+    $children->enumNode('visibility')
+      ->info('Storage of the files of the fields using this rule: public (default) or private.')
+      ->values([UploadParameters::VISIBILITY_PUBLIC, UploadParameters::VISIBILITY_PRIVATE])
+      ->end();
 
     return $node;
   }

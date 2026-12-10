@@ -6,5 +6,9 @@ services:
     arguments:
       $mapping:               '@austral.entity.mapping'
       $uploadsConfiguration:  '@austral.entity_file.uploads.config'
+      $privatePath:           '%austral_entity_file.private.path%'
+      $accessRole:            '%austral_entity_file.private.access_role%'
+      $xAccelRedirectEnabled: '%austral_entity_file.private.x_accel_redirect.enabled%'
+      $environment:           '%kernel.environment%'
     tags:
       - { name: kernel.event_listener, event: austral.admin.configuration_check, method: configurationCheck }

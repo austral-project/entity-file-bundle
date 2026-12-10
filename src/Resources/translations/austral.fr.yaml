@@ -66,5 +66,14 @@ configuration:
         size_max:                               Taille maximale
         mime_types:                             Types MIME acceptés
         image_size:                             Taille des images
+        visibility:                             Visibilité
         path:                                   Dossier de téléchargement
+        private_path:                           Dossier privé
+        access_role:                            Rôle d'accès (voter par défaut)
+        x_accel_redirect:                       X-Accel-Redirect (nginx)
       unrestricted:                             "Sans taille maximale ou acceptant tous les types MIME (*/*) : n'importe quel fichier peut être envoyé dans le dossier public. Renseigner size.max et mimeTypes (austral_entity_file.uploads)."
+      private:
+        title:                                  Stockage privé (austral_entity_file.private)
+        path_unavailable:                       "Le dossier privé n'existe pas ou n'est pas accessible en écriture : le créer hors du dossier public (avec son volume Docker) et donner à PHP le droit d'écriture."
+        no_access_role:                         "Des champs sont privés et aucun access_role n'est défini : seuls les voters du projet peuvent donner accès à leurs fichiers."
+        x_accel_redirect_disabled:              "Les fichiers privés sont envoyés par PHP : derrière nginx, activer x_accel_redirect avec une location internal dont l'alias est le dossier privé."

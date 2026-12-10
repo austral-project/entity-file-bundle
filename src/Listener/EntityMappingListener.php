@@ -26,6 +26,7 @@ use Austral\EntityFileBundle\Entity\Traits\EntityFileCropperTrait;
 use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 use Austral\ToolsBundle\AustralTools;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
+use Symfony\Component\Filesystem\Path;
 
 /**
  * Austral EntityAttribute Listener.
@@ -36,6 +37,21 @@ use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
  */
 class EntityMappingListener
 {
+  /**
+   * Default upload folder of a private field.
+   */
+  public const string PRIVATE_UPLOAD_PATH = '%austral_entity_file.private.path%/uploads/@entity_slugger_case@';
+
+  /**
+   * Default thumbnail folder of a private field.
+   */
+  public const string PRIVATE_THUMBNAIL_PATH = '%austral_entity_file.private.path%/thumbnail/@entity_slugger_case@';
+
+  /**
+   * Public folder of the project, where a private field must never store its files.
+   */
+  protected const string PUBLIC_PATH = '%kernel.project_dir%/%austral.file.public.path%';
+
   /**
    * @param ParameterBagInterface  $parameterBag
    * @param UploadsConfiguration   $uploadsConfiguration
@@ -113,13 +129,28 @@ class EntityMappingListener
             }
           }
 
-          if (!array_key_exists(AustralFile\Path::class, $attributesEnabled))
+          // visibility: the attribute, then the rule of the configuration, public without them
+          if (null === $attributesEnabled[AustralFile\UploadParameters::class]->visibility)
           {
-            $attributesEnabled[AustralFile\Path::class] = new AustralFile\Path();
+            $visibility = $attributesEnabled[AustralFile\UploadParameters::class]->configName
+              ? $this->uploadsConfiguration->get("{$attributesEnabled[AustralFile\UploadParameters::class]->configName}.visibility", null)
+              : null;
+            $attributesEnabled[AustralFile\UploadParameters::class]->setVisibility(\is_string($visibility) ? $visibility : AustralFile\UploadParameters::VISIBILITY_PUBLIC);
+          }
+          $isPrivate = $attributesEnabled[AustralFile\UploadParameters::class]->isPrivate();
+
+          $explicitPath = array_key_exists(AustralFile\Path::class, $attributesEnabled);
+          if (!$explicitPath)
+          {
+            $attributesEnabled[AustralFile\Path::class] = $isPrivate ? new AustralFile\Path(self::PRIVATE_UPLOAD_PATH, self::PRIVATE_THUMBNAIL_PATH) : new AustralFile\Path();
             $attributesEnabled[AustralFile\Path::class]->keyname = $fieldname;
           }
           $attributesEnabled[AustralFile\Path::class]->upload = $this->replacePath($attributesEnabled[AustralFile\Path::class]->upload, $entityAttribute->getSlugger());
           $attributesEnabled[AustralFile\Path::class]->thumbnail = $this->replacePath($attributesEnabled[AustralFile\Path::class]->thumbnail, $entityAttribute->getSlugger());
+          if ($isPrivate)
+          {
+            $this->checkPrivatePath($entityAttribute->getClassname(), $fieldname, $attributesEnabled[AustralFile\Path::class], $explicitPath);
+          }
 
           if (array_key_exists(AustralFile\ImageSize::class, $attributesEnabled))
           {
@@ -221,6 +252,73 @@ class EntityMappingListener
         throw new \LogicException(sprintf('%s uses %s but does not implement %s: add the interface, otherwise the cropping data is not saved.', $classname, $cropperTrait, CropperInterface::class));
       }
     }
+  }
+
+  /**
+   * A private field must store its files in resolved folders outside of the public folder of the project
+   * (%kernel.project_dir%/%austral.file.public.path%), default folders included (austral_entity_file.private.path
+   * given by an environment variable is only known here). Symbolic links are resolved.
+   *
+   * @param string           $classname
+   * @param string           $fieldname
+   * @param AustralFile\Path $path         Resolved folders of the field
+   * @param bool             $explicitPath Whether the folders come from a #[Path] attribute of the field
+   *
+   * @return void
+   *
+   * @throws \LogicException when a folder of the private field is not resolved or is inside the public folder
+   */
+  protected function checkPrivatePath(string $classname, string $fieldname, AustralFile\Path $path, bool $explicitPath): void
+  {
+    $origin = $explicitPath ? 'its #[Path] attribute' : 'austral_entity_file.private.path';
+    foreach ([$path->upload, $path->thumbnail] as $folder)
+    {
+      if (!Path::isAbsolute($folder) || str_contains($folder, '%'))
+      {
+        throw new \LogicException(\sprintf('The private field %s::$%s has an unresolved folder "%s": check %s.', $classname, $fieldname, $folder, $origin));
+      }
+    }
+
+    $publicPath = $this->replacePath(self::PUBLIC_PATH, '');
+    if (!Path::isAbsolute($publicPath) || str_contains($publicPath, '%'))
+    {
+      throw new \LogicException(\sprintf('The public folder "%s" is not resolved: the folders of the private field %s::$%s cannot be checked.', $publicPath, $classname, $fieldname));
+    }
+    $publicPath = self::realPath($publicPath);
+    foreach ([$path->upload, $path->thumbnail] as $folder)
+    {
+      if (Path::isBasePath($publicPath, self::realPath($folder)))
+      {
+        throw new \LogicException(\sprintf('The private field %s::$%s stores its files in the public folder (%s) by %s: they would be served without access control. Choose a folder outside of the public folder.', $classname, $fieldname, $folder, $origin));
+      }
+    }
+  }
+
+  /**
+   * Canonical path with the symbolic links resolved: the deepest existing folder goes through realpath(), the
+   * folders that do not exist yet are appended to it.
+   *
+   * @param string $path Absolute path
+   *
+   * @return string
+   */
+  protected static function realPath(string $path): string
+  {
+    $path = Path::canonicalize($path);
+    $missing = [];
+    $existing = $path;
+    while (!file_exists($existing) && \dirname($existing) !== $existing)
+    {
+      array_unshift($missing, basename($existing));
+      $existing = \dirname($existing);
+    }
+    $real = realpath($existing);
+    if (false === $real)
+    {
+      return $path;
+    }
+
+    return Path::canonicalize(implode('/', [$real, ...$missing]));
   }
 
   /**

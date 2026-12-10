@@ -18,6 +18,7 @@ use Austral\EntityBundle\Mapping\FieldMapping;
 use Austral\EntityBundle\Mapping\FieldMappingInterface;
 use Austral\EntityFileBundle\Attribute as AustralFile;
 use Austral\ToolsBundle\AustralTools;
+use Symfony\Component\Filesystem\Path;
 
 /**
  * Austral FieldFileMapping.
@@ -109,7 +110,8 @@ final class FieldFileMapping extends FieldMapping implements FieldMappingInterfa
   public function getObjectFilePath(FileInterface $object): ?string
   {
     $filePath = null;
-    if (($value = $this->getEntityFileValue($object)) && ($pathDir = $this->getFilePathDir()))
+    $pathDir = $this->getFilePathDir();
+    if (($value = $this->getEntityFileValue($object)) && $pathDir)
     {
       $filePath = AustralTools::join(
         $pathDir,
@@ -117,7 +119,50 @@ final class FieldFileMapping extends FieldMapping implements FieldMappingInterfa
       );
     }
 
-    return ($filePath && file_exists($filePath) && is_file($filePath)) ? $filePath : null;
+    // a value of the database never reads a file outside of the folder of the field
+    return ($filePath && file_exists($filePath) && is_file($filePath) && self::isPathInside($filePath, $pathDir)) ? $filePath : null;
+  }
+
+  /**
+   * Whether the files of the field are stored in the private folder (austral_entity_file.private.path).
+   *
+   * @return bool
+   */
+  public function isPrivate(): bool
+  {
+    return $this->uploadParameters->isPrivate();
+  }
+
+  /**
+   * Whether a path stays strictly under a folder: ".." segments resolved, then the symbolic links when both exist.
+   * A value read from the database or from a URL must never build a path outside of the storage of the field.
+   *
+   * @param string $path
+   * @param string $directory
+   *
+   * @return bool
+   */
+  public static function isPathInside(string $path, string $directory): bool
+  {
+    if ('' === $path || '' === $directory || str_contains($path, "\0") || !Path::isAbsolute($path) || !Path::isAbsolute($directory))
+    {
+      return false;
+    }
+    $canonicalPath = Path::canonicalize($path);
+    $canonicalDirectory = Path::canonicalize($directory);
+    if ($canonicalPath === $canonicalDirectory || !Path::isBasePath($canonicalDirectory, $canonicalPath))
+    {
+      return false;
+    }
+
+    $realPath = file_exists($canonicalPath) ? realpath($canonicalPath) : false;
+    $realDirectory = file_exists($canonicalDirectory) ? realpath($canonicalDirectory) : false;
+    if (false !== $realPath && false !== $realDirectory)
+    {
+      return str_starts_with($realPath, rtrim($realDirectory, '/').'/');
+    }
+
+    return true;
   }
 
   /**

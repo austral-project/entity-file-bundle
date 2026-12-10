@@ -119,7 +119,8 @@ final class UploadFileTypeExtension extends AbstractTypeExtension
         'view' => $isImage ? $this->fileLinkGenerator->image($object, $fieldname, 'original', 'i', 1000, 1000) : null,
         'original' => $isImage ? $this->fileLinkGenerator->image($object, $fieldname) : null,
         'download' => $this->fileLinkGenerator->download($object, $fieldname),
-        'absolute' => $filePath,
+        // the disk path of a private file is never given to the views
+        'absolute' => $fieldMapping->isPrivate() ? null : $filePath,
       ],
       'infos' => $infos,
     ];

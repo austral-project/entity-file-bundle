@@ -129,7 +129,7 @@ class MediaTwig extends AbstractExtension
    */
   public function fileExist(FileInterface $object, string $fieldname): bool
   {
-    return (bool) $this->filePath($object, $fieldname);
+    return (bool) $this->diskPath($object, $fieldname);
   }
 
   /**
@@ -143,7 +143,7 @@ class MediaTwig extends AbstractExtension
    */
   public function fileSize(FileInterface $object, string $fieldname, bool $humanize = false): false|int|string
   {
-    if ($filePath = $this->filePath($object, $fieldname))
+    if ($filePath = $this->diskPath($object, $fieldname))
     {
       return $humanize ? AustralTools::humanizeSize($filePath) : filesize($filePath);
     }
@@ -161,7 +161,7 @@ class MediaTwig extends AbstractExtension
    */
   public function fileMimeType(FileInterface $object, string $fieldname): ?string
   {
-    if ($filePath = $this->filePath($object, $fieldname))
+    if ($filePath = $this->diskPath($object, $fieldname))
     {
       return AustralTools::mimeType($filePath);
     }
@@ -179,7 +179,7 @@ class MediaTwig extends AbstractExtension
    */
   public function isImage(FileInterface $object, string $fieldname): bool
   {
-    if ($filePath = $this->filePath($object, $fieldname))
+    if ($filePath = $this->diskPath($object, $fieldname))
     {
       return AustralTools::isImage($filePath);
     }
@@ -198,7 +198,7 @@ class MediaTwig extends AbstractExtension
    */
   public function imageSize(FileInterface $object, string $fieldname, bool $returnArray = true): array|string
   {
-    if ($filePath = $this->filePath($object, $fieldname))
+    if ($filePath = $this->diskPath($object, $fieldname))
     {
       return AustralTools::imageDimension($filePath, $returnArray);
     }
@@ -207,6 +207,8 @@ class MediaTwig extends AbstractExtension
   }
 
   /**
+   * Disk path of the file, null for a private field: the templates never get the path of a private file.
+   *
    * @param FileInterface<T> $object
    * @param string           $fieldname
    *
@@ -215,6 +217,28 @@ class MediaTwig extends AbstractExtension
    * @throws \Exception
    */
   public function filePath(FileInterface $object, string $fieldname): ?string
+  {
+    /** @var FieldFileMapping<T>|null $fieldMapping */
+    $fieldMapping = $this->mapping->getFieldsMappingByFieldname($object->getClassnameForMapping(), FieldFileMapping::class, $fieldname);
+    if (!$fieldMapping || $fieldMapping->isPrivate())
+    {
+      return null;
+    }
+
+    return $fieldMapping->getObjectFilePath($object);
+  }
+
+  /**
+   * Disk path of the file, private field included, for the informations computed here (size, type, dimensions).
+   *
+   * @param FileInterface<T> $object
+   * @param string           $fieldname
+   *
+   * @return string|null
+   *
+   * @throws \Exception
+   */
+  protected function diskPath(FileInterface $object, string $fieldname): ?string
   {
     /** @var FieldFileMapping<T>|null $fieldMapping */
     $fieldMapping = $this->mapping->getFieldsMappingByFieldname($object->getClassnameForMapping(), FieldFileMapping::class, $fieldname);
@@ -253,6 +277,8 @@ class MediaTwig extends AbstractExtension
   }
 
   /**
+   * Parameters of the file of a field for the templates; file.path.absolute is null for a private field.
+   *
    * @param FileInterface<T>|null $object
    * @param string                $fieldname
    *
@@ -291,7 +317,7 @@ class MediaTwig extends AbstractExtension
       $fieldMapping = $this->mapping->getFieldsMappingByFieldname($object->getClassnameForMapping(), FieldFileMapping::class, $fieldname);
       if ($fieldMapping)
       {
-        if ($filePath = $this->filePath($object, $fieldname))
+        if ($filePath = $this->diskPath($object, $fieldname))
         {
           $isImage = AustralTools::isImage($filePath);
           $parameters['file']['reelFilename'] = $fieldMapping->getFilename($object, true);
@@ -299,7 +325,8 @@ class MediaTwig extends AbstractExtension
             'view' => $isImage ? $this->image($object, $fieldname, 'original', 'i', 1000, 1000) : null,
             'original' => $isImage ? $this->image($object, $fieldname) : null,
             'download' => $this->download($object, $fieldname),
-            'absolute' => $filePath,
+            // the disk path of a private file is never given to the templates
+            'absolute' => $fieldMapping->isPrivate() ? null : $filePath,
           ];
           $parameters['infos']['mimeType'] = AustralTools::mimeType($filePath);
           $parameters['infos']['extension'] = AustralTools::extension($filePath);

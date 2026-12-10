@@ -17,19 +17,24 @@ use Austral\EntityBundle\Mapping\Mapping;
 use Austral\EntityFileBundle\Bridge\Admin\Listener\ConfigurationCheckListener;
 use Austral\EntityFileBundle\Bridge\Form\Listener\UploadFormListener;
 use Austral\EntityFileBundle\Command\CompressCommand;
+use Austral\EntityFileBundle\Command\VisibilityCommand;
 use Austral\EntityFileBundle\Controller\FileController;
 use Austral\EntityFileBundle\DependencyInjection\AustralEntityFileExtension;
+use Austral\EntityFileBundle\File\Download\FileDownloader;
 use Austral\EntityFileBundle\Listener\DoctrineListener;
+use Austral\EntityFileBundle\Security\PrivateFileVoter;
 use Austral\EntityFileBundle\TwigExtension\MediaTwig;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\ParameterBag\ContainerBag;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Routing\RouterInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * The services are defined explicitly: a missing or misnamed argument only shows up when the container
@@ -176,6 +181,115 @@ final class ContainerTest extends TestCase
     self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
   }
 
+  public function testTheVisibilityCommandIsRegisteredWithItsNameAndTheStorages(): void
+  {
+    $definition = self::loadExtension(withBridges: false)->getDefinition('austral.entity_file.visibility.command');
+    self::assertSame(VisibilityCommand::class, $definition->getClass());
+    self::assertSame('%kernel.project_dir%/%austral.file.public.path%', $definition->getArgument('$publicPath'));
+    self::assertSame('%austral_entity_file.private.path%', $definition->getArgument('$privatePath'));
+
+    $container = $this->compiledContainer(publicServices: true, withBridges: false);
+    $tags = $container->findTaggedServiceIds('console.command');
+    self::assertArrayHasKey('austral.entity_file.visibility.command', $tags);
+    self::assertSame('austral:entity-file:visibility', $tags['austral.entity_file.visibility.command'][0]['command'] ?? null);
+
+    $command = $container->get('austral.entity_file.visibility.command');
+    self::assertInstanceOf(VisibilityCommand::class, $command);
+    self::assertSame(sys_get_temp_dir().'/public', self::propertyValue($command, 'publicPath'));
+    self::assertSame(sys_get_temp_dir().'/storage', self::propertyValue($command, 'privatePath'));
+    self::assertInstanceOf(EventDispatcherInterface::class, self::propertyValue($command, 'eventDispatcher'));
+  }
+
+  /**
+   * Voter of the private files: tagged for SecurityBundle, its alias stays private, the access decision manager is
+   * optional (without SecurityBundle the voter is never called).
+   */
+  public function testThePrivateFileVoterIsTaggedWithAPrivateAlias(): void
+  {
+    $container = self::loadExtension(withBridges: false);
+
+    $definition = $container->getDefinition(PrivateFileVoter::class);
+    self::assertSame([[]], $definition->getTag('security.voter'));
+    self::assertFalse($definition->isPublic());
+    $accessDecisionManager = $definition->getArgument('$accessDecisionManager');
+    self::assertInstanceOf(Reference::class, $accessDecisionManager);
+    self::assertSame('security.access.decision_manager', (string) $accessDecisionManager);
+    self::assertSame(ContainerInterface::IGNORE_ON_INVALID_REFERENCE, $accessDecisionManager->getInvalidBehavior());
+    self::assertSame('%austral_entity_file.private.access_role%', $definition->getArgument('$accessRole'));
+
+    self::assertTrue($container->hasAlias('austral.entity_file.private_file.voter'));
+    self::assertSame(PrivateFileVoter::class, (string) $container->getAlias('austral.entity_file.private_file.voter'));
+    self::assertFalse($container->getAlias('austral.entity_file.private_file.voter')->isPublic());
+
+    $voter = $this->compiledContainer(publicServices: true, withBridges: false)->get(PrivateFileVoter::class);
+    self::assertInstanceOf(PrivateFileVoter::class, $voter);
+    self::assertNull(self::propertyValue($voter, 'accessDecisionManager'), 'Without SecurityBundle.');
+    self::assertSame('ROLE_ADMIN_ACCESS', self::propertyValue($voter, 'accessRole'));
+  }
+
+  public function testTheControllerReceivesTheSecurityAndThePrivateStorage(): void
+  {
+    $definition = self::loadExtension(withBridges: false)->getDefinition(FileController::class);
+    foreach (['$authorizationChecker' => 'security.authorization_checker', '$logger' => 'logger'] as $argument => $serviceId)
+    {
+      $reference = $definition->getArgument($argument);
+      self::assertInstanceOf(Reference::class, $reference);
+      self::assertSame($serviceId, (string) $reference);
+      self::assertSame(ContainerInterface::IGNORE_ON_INVALID_REFERENCE, $reference->getInvalidBehavior(), "{$argument} is optional.");
+    }
+    self::assertSame('%austral_entity_file.private.path%', $definition->getArgument('$privatePath'));
+    self::assertSame('%austral_entity_file.private.x_accel_redirect.enabled%', $definition->getArgument('$xAccelRedirectEnabled'));
+    self::assertSame('%austral_entity_file.private.x_accel_redirect.prefix%', $definition->getArgument('$xAccelRedirectPrefix'));
+    self::assertSame('%kernel.debug%', $definition->getArgument('$debug'));
+    self::assertSame('%austral_entity_file.private.access_role%', $definition->getArgument('$accessRole'));
+
+    $controller = $this->compiledContainer(publicServices: true, withBridges: false)->get(FileController::class);
+    self::assertInstanceOf(FileController::class, $controller);
+    self::assertNull(self::propertyValue($controller, 'authorizationChecker'), 'Without SecurityBundle: private files refused.');
+    self::assertNull(self::propertyValue($controller, 'logger'));
+    self::assertSame(sys_get_temp_dir().'/storage', self::propertyValue($controller, 'privatePath'));
+    self::assertFalse(self::propertyValue($controller, 'xAccelRedirectEnabled'));
+    self::assertSame('/protected-uploads', self::propertyValue($controller, 'xAccelRedirectPrefix'));
+    self::assertTrue(self::propertyValue($controller, 'debug'));
+    self::assertSame('ROLE_ADMIN_ACCESS', self::propertyValue($controller, 'accessRole'));
+  }
+
+  /**
+   * The downloader keeps the file of the request: forgotten between two requests of a worker.
+   */
+  public function testTheDownloaderIsReset(): void
+  {
+    $definition = self::loadExtension(withBridges: false)->getDefinition(FileDownloader::class);
+
+    self::assertSame([['method' => 'reset']], $definition->getTag('kernel.reset'));
+    self::assertContains(ResetInterface::class, (array) class_implements(FileDownloader::class));
+  }
+
+  public function testThePrivateParameters(): void
+  {
+    $container = $this->compiledContainer(publicServices: false, withBridges: false);
+
+    self::assertSame(sys_get_temp_dir().'/storage', $container->getParameter('austral_entity_file.private.path'));
+    self::assertSame('ROLE_ADMIN_ACCESS', $container->getParameter('austral_entity_file.private.access_role'));
+    self::assertFalse($container->getParameter('austral_entity_file.private.x_accel_redirect.enabled'));
+    self::assertSame('/protected-uploads', $container->getParameter('austral_entity_file.private.x_accel_redirect.prefix'));
+  }
+
+  public function testTheConfigurationCheckListenerReceivesThePrivateStorage(): void
+  {
+    $definition = self::loadExtension(withBridges: true)->getDefinition(ConfigurationCheckListener::class);
+
+    self::assertSame('%austral_entity_file.private.path%', $definition->getArgument('$privatePath'));
+    self::assertSame('%austral_entity_file.private.access_role%', $definition->getArgument('$accessRole'));
+    self::assertSame('%austral_entity_file.private.x_accel_redirect.enabled%', $definition->getArgument('$xAccelRedirectEnabled'));
+    self::assertSame('%kernel.environment%', $definition->getArgument('$environment'));
+
+    $listener = $this->compiledContainer(publicServices: true, withBridges: true)->get(ConfigurationCheckListener::class);
+    self::assertInstanceOf(ConfigurationCheckListener::class, $listener);
+    self::assertSame(sys_get_temp_dir().'/storage', self::propertyValue($listener, 'privatePath'));
+    self::assertSame('test', self::propertyValue($listener, 'environment'));
+  }
+
   /**
    * A Doctrine event listener (not a subscriber), on every connection.
    */
@@ -215,6 +329,16 @@ final class ContainerTest extends TestCase
     sort($names);
 
     return $names;
+  }
+
+  /**
+   * Value of a property set by the constructor of a service.
+   */
+  private static function propertyValue(object $object, string $property): mixed
+  {
+    $reflection = new \ReflectionProperty($object, $property);
+
+    return $reflection->getValue($object);
   }
 
   private static function isServiceOfTheBundle(string $id): bool
@@ -273,6 +397,8 @@ final class ContainerTest extends TestCase
     $container->setParameter('kernel.project_dir', sys_get_temp_dir());
     $container->setParameter('kernel.bundles', $withBridges ? self::BRIDGED_BUNDLES : []);
     $container->setParameter('kernel.default_locale', 'en');
+    $container->setParameter('kernel.environment', 'test');
+    $container->setParameter('kernel.debug', true);
     $container->setDefinition('event_dispatcher', new Definition(EventDispatcher::class));
     $container->setDefinition('parameter_bag', new Definition(ContainerBag::class, [new Reference('service_container')]));
     $container->setDefinition('austral.entity.mapping', new Definition(Mapping::class)->setSynthetic(true)->setPublic(true));

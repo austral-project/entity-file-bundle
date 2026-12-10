@@ -34,6 +34,11 @@ use Symfony\Component\Filesystem\Filesystem;
 class ImageRender
 {
   /**
+   * Maximum width and height of a thumbnail asked by a URL, in pixels.
+   */
+  public const int MAX_DIMENSION = 4000;
+
+  /**
    * @var Filesystem
    */
   protected Filesystem $filesystem;
@@ -58,23 +63,72 @@ class ImageRender
   }
 
   /**
-   * @param string      $entityKey
-   * @param string      $id
-   * @param string      $fieldname
-   * @param string      $type
-   * @param string      $mode
-   * @param int|null    $width
-   * @param int|null    $height
-   * @param string|null $value
-   * @param string|null $extension
-   * @param bool        $force
+   * Mapping of a file field, before any render (FileController checks the visibility of the field first).
+   *
+   * @param string $entityKey Class or slugger of the entity
+   * @param string $fieldname
+   *
+   * @return FieldFileMapping<T>|null
+   */
+  public function getFieldFileMapping(string $entityKey, string $fieldname): ?FieldFileMapping
+  {
+    $fieldFileMapping = $this->mapping->getFieldsMappingByFieldname($entityKey, FieldFileMapping::class, $fieldname);
+
+    return $fieldFileMapping instanceof FieldFileMapping ? $fieldFileMapping : null;
+  }
+
+  /**
+   * Entity of a file, before any render (FileController votes on it for a private field).
+   *
+   * @param string $entityKey Class or slugger of the entity
+   * @param string $id
+   *
+   * @return FileInterface<T>|null
+   */
+  public function getObject(string $entityKey, string $id): ?FileInterface
+  {
+    $object = $this->mapping->getObject($entityKey, $id);
+
+    return $object instanceof FileInterface ? $object : null;
+  }
+
+  /**
+   * @param string                $entityKey
+   * @param string                $id
+   * @param string                $fieldname
+   * @param string                $type
+   * @param string                $mode
+   * @param int|null              $width
+   * @param int|null              $height
+   * @param string|null           $value
+   * @param string|null           $extension
+   * @param bool                  $force
+   * @param FileInterface<T>|null $object    Entity already loaded (private field), loaded here when null
    *
    * @return string
    *
+   * @throws \InvalidArgumentException when a value of the URL is not a single path segment, when the width or the
+   *                                   height is not between 1 and MAX_DIMENSION, when the field, the entity or the
+   *                                   file is not found, or when a path leaves the storage of the field
    * @throws \Exception
    */
-  public function initRender(string $entityKey, string $id, string $fieldname, string $type = 'original', string $mode = 'resize', ?int $width = null, ?int $height = null, ?string $value = null, ?string $extension = null, bool $force = false): string
+  public function initRender(string $entityKey, string $id, string $fieldname, string $type = 'original', string $mode = 'resize', ?int $width = null, ?int $height = null, ?string $value = null, ?string $extension = null, bool $force = false, ?FileInterface $object = null): string
   {
+    foreach (['id' => $id, 'fieldname' => $fieldname, 'type' => $type, 'mode' => $mode, 'value' => $value, 'extension' => $extension] as $segmentName => $segment)
+    {
+      if (!self::isPathSegment($segment))
+      {
+        throw new \InvalidArgumentException("EntityFileBundle -> ImageRender : Invalid {$segmentName} in the URL");
+      }
+    }
+    foreach (['width' => $width, 'height' => $height] as $dimensionName => $dimension)
+    {
+      if (null !== $dimension && 0 !== $dimension && ($dimension < 1 || $dimension > self::MAX_DIMENSION))
+      {
+        throw new \InvalidArgumentException(\sprintf('EntityFileBundle -> ImageRender : The %s must be between 1 and %d', $dimensionName, self::MAX_DIMENSION));
+      }
+    }
+
     $modeResize = null;
     if (str_contains($mode, 'resize'))
     {
@@ -96,19 +150,21 @@ class ImageRender
       }
     }
 
-    /** @var FieldFileMapping<T> $fieldFileMapping */
-    $fieldFileMapping = $this->mapping->getFieldsMappingByFieldname($entityKey, FieldFileMapping::class, $fieldname);
+    $fieldFileMapping = $this->getFieldFileMapping($entityKey, $fieldname);
+    if (!$fieldFileMapping)
+    {
+      throw new \InvalidArgumentException("EntityFileBundle -> ImageRender : Not file field {$fieldname} in {$entityKey}");
+    }
 
-    $object = null;
-    if (!$value || !$extension)
+    if (!$object && (!$value || !$extension))
     {
       /** @var FileInterface<T>|null $object */
       $object = $this->mapping->getObject($entityKey, $id);
-      if ($object)
-      {
-        $value = $value ?: $fieldFileMapping->getFilenameWithoutExtension($object);
-        $extension = $extension ?: $fieldFileMapping->getFilenameExtension($object);
-      }
+    }
+    if ($object && (!$value || !$extension))
+    {
+      $value = $value ?: $fieldFileMapping->getFilenameWithoutExtension($object);
+      $extension = $extension ?: $fieldFileMapping->getFilenameExtension($object);
     }
 
     $imageThumbnailPathDir = AustralTools::join(
@@ -120,6 +176,10 @@ class ImageRender
       "{$width}x{$height}"
     );
     $imageThumbnailPath = AustralTools::join($imageThumbnailPathDir, "{$value}.{$extension}");
+    if (!FieldFileMapping::isPathInside($imageThumbnailPath, $fieldFileMapping->path->thumbnail))
+    {
+      throw new \InvalidArgumentException('EntityFileBundle -> ImageRender : The thumbnail path leaves the thumbnail folder of the field');
+    }
 
     if (file_exists($imageThumbnailPath) && !$force)
     {
@@ -187,6 +247,10 @@ class ImageRender
     {
       throw new \InvalidArgumentException(sprintf('EntityFileBundle -> ImageRender : File not found %s', $reelFilePath));
     }
+    if (!FieldFileMapping::isPathInside($reelFilePath, $fieldFileMapping->getFilePathDir()) || !FieldFileMapping::isPathInside($imageThumbnailPathSave, $fieldFileMapping->path->thumbnail))
+    {
+      throw new \InvalidArgumentException('EntityFileBundle -> ImageRender : The file path leaves the storage of the field');
+    }
 
     if (('svg' != AustralTools::extension($reelFilePath) && 'webp' != AustralTools::extension($reelFilePath)) && ($width || $height))
     {
@@ -214,5 +278,23 @@ class ImageRender
     }
 
     return $imageThumbnailPath;
+  }
+
+  /**
+   * Whether a value of the URL is a single path segment (null: not given): no folder separator, no "." or "..",
+   * no control character and no "?", "%" or "#".
+   *
+   * @param string|null $segment
+   *
+   * @return bool
+   */
+  protected static function isPathSegment(?string $segment): bool
+  {
+    if (null === $segment)
+    {
+      return true;
+    }
+
+    return '.' !== $segment && '..' !== $segment && 1 !== preg_match('/[\/\\\\?%#\x00-\x1f\x7f]/', $segment);
   }
 }
