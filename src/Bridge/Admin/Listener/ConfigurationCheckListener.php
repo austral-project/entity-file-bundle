@@ -82,7 +82,7 @@ final class ConfigurationCheckListener
       $sizeMax = $this->uploadsConfiguration->get("{$rule}.size.max");
       $mimeTypes = $this->uploadsConfiguration->get("{$rule}.mimeTypes", []);
       $visibility = $this->uploadsConfiguration->get("{$rule}.visibility");
-      self::addRule(
+      $this->addRule(
         $event,
         $rule,
         "configuration.check.uploads.{$rule}.title",
@@ -105,10 +105,10 @@ final class ConfigurationCheckListener
         {
           ++$privateFields;
         }
-        self::addRule(
+        $this->addRule(
           $event,
           "{$entityMapping->slugger}.{$fieldname}",
-          self::shortClassname($entityMapping->entityClass)." · {$fieldname}",
+          $this->shortClassname($entityMapping->entityClass)." · {$fieldname}",
           false,
           $fieldFileMapping->uploadParameters->sizeMax,
           $fieldFileMapping->uploadParameters->mimeTypes,
@@ -132,7 +132,7 @@ final class ConfigurationCheckListener
    */
   private function addPrivateStorage(ConfigurationCheckEvent $event, bool $hasPrivateFields): void
   {
-    $line = self::lineFactory('private', 'configuration.check.uploads.private.title', true);
+    $line = $this->lineFactory('private', 'configuration.check.uploads.private.title', true);
     $status = static fn (bool $valid): string => $valid || !$hasPrivateFields ? ConfigurationCheck::STATUS_SUCCESS : ConfigurationCheck::STATUS_WARNING;
 
     $pathValid = null !== $this->privatePath && '' !== $this->privatePath && is_dir($this->privatePath) && is_writable($this->privatePath);
@@ -160,11 +160,11 @@ final class ConfigurationCheckListener
    *
    * @return void
    */
-  private static function addRule(ConfigurationCheckEvent $event, string $key, string $group, bool $translateGroup, ?string $sizeMax, array $mimeTypes, ?ImageSize $imageSize = null, ?string $path = null, ?string $visibility = null): void
+  private function addRule(ConfigurationCheckEvent $event, string $key, string $group, bool $translateGroup, ?string $sizeMax, array $mimeTypes, ?ImageSize $imageSize = null, ?string $path = null, ?string $visibility = null): void
   {
     $mimeTypes = array_values(array_filter($mimeTypes, \is_string(...)));
     $unrestricted = null === $sizeMax || '' === $sizeMax || [] === $mimeTypes;
-    $line = self::lineFactory($key, $group, $translateGroup);
+    $line = $this->lineFactory($key, $group, $translateGroup);
 
     $event->add($line('rule', $unrestricted ? ConfigurationCheck::STATUS_WARNING : ConfigurationCheck::STATUS_SUCCESS, null, $unrestricted ? 'configuration.check.uploads.unrestricted' : null))
       ->add($line('size_max', null, $sizeMax ?: '∞'))
@@ -172,8 +172,8 @@ final class ConfigurationCheckListener
     if (null !== $imageSize && $imageSize->hasLimit())
     {
       $event->add($line('image_size', null, array_values(array_filter([
-        self::dimensions('≥', $imageSize->widthMin, $imageSize->heightMin),
-        self::dimensions('≤', $imageSize->widthMax, $imageSize->heightMax),
+        $this->dimensions('≥', $imageSize->widthMin, $imageSize->heightMin),
+        $this->dimensions('≤', $imageSize->widthMax, $imageSize->heightMax),
       ]))));
     }
     if (null !== $visibility)
@@ -196,7 +196,7 @@ final class ConfigurationCheckListener
    *
    * @return \Closure(string, ?string, string|array<mixed>|null, ?string=): ConfigurationCheck
    */
-  private static function lineFactory(string $key, string $group, bool $translateGroup): \Closure
+  private function lineFactory(string $key, string $group, bool $translateGroup): \Closure
   {
     return static fn (string $name, ?string $status, string|array|null $value, ?string $description = null): ConfigurationCheck => new ConfigurationCheck(
       self::CATEGORY,
@@ -217,7 +217,7 @@ final class ConfigurationCheckListener
    *
    * @return string|null "≥ 100 x 100 px", null without limit
    */
-  private static function dimensions(string $sign, ?float $width, ?float $height): ?string
+  private function dimensions(string $sign, ?float $width, ?float $height): ?string
   {
     if (!$width && !$height)
     {
@@ -232,7 +232,7 @@ final class ConfigurationCheckListener
    *
    * @return string
    */
-  private static function shortClassname(string $class): string
+  private function shortClassname(string $class): string
   {
     $position = strrpos($class, '\\');
 

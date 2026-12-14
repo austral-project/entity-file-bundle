@@ -212,3 +212,21 @@ Then add `CropperInterface` to the entities that use `EntityFileCropperTrait` or
 
 The annotations themselves (`/** @AustralFile\... */`) must be rewritten as attributes by hand, or with Rector.
 
+### Protected helper methods are no longer static
+
+These protected methods are now instance methods:
+
+- `FileController::mimeType()`, `safeFilename()` and `asciiFilename()`
+- `ImageRender::isPathSegment()`
+- `VisibilityCommand::samePath()`
+- `EntityMappingListener::realPath()`
+
+A subclass that overrides one of them must declare it without `static` (PHP refuses a static method that overrides a non-static one). A call through `self::` or `static::` from an instance method still works; prefer `$this->`.
+
+```php
+// Before
+protected static function viewBox(string $path): string
+
+// After
+protected function viewBox(string $path): string
+```

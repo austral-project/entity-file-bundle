@@ -116,7 +116,7 @@ class ImageRender
   {
     foreach (['id' => $id, 'fieldname' => $fieldname, 'type' => $type, 'mode' => $mode, 'value' => $value, 'extension' => $extension] as $segmentName => $segment)
     {
-      if (!self::isPathSegment($segment))
+      if (!$this->isPathSegment($segment))
       {
         throw new \InvalidArgumentException("EntityFileBundle -> ImageRender : Invalid {$segmentName} in the URL");
       }
@@ -288,7 +288,7 @@ class ImageRender
    *
    * @return bool
    */
-  protected static function isPathSegment(?string $segment): bool
+  protected function isPathSegment(?string $segment): bool
   {
     if (null === $segment)
     {

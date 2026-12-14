@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **BREAKING** The protected helper methods are no longer static: `FileController::mimeType()`, `safeFilename()` and `asciiFilename()`; `ImageRender::isPathSegment()`; `VisibilityCommand::samePath()`; `EntityMappingListener::realPath()`. A subclass that overrides one of them declares it without `static`.
 - **BREAKING** Every PHP file is in strict mode (`declare(strict_types=1)`): a scalar of the wrong type given to a method of the bundle (an `int` for a `string`, a numeric string for an `int`…) throws a `TypeError` instead of being converted
 - Configuration check of the uploads: a card by rule and by file field (`group` of `ConfigurationCheck`), with a line by information (the rule and its status, the maximum size, the MIME types one by line, the size of the images, the upload folder: `configuration.check.uploads.lines.*`) instead of one line joining them; description of the category `configuration.descriptions.uploads`.
 - Default upload rules: maximum size 100M (was 2M) for `default_image` and `default_file`; `default_file` accepts by default the images (with WebP, SVG, HEIF / HEIC), PDF, EPS / PostScript, ZIP, RAR and `application/octet-stream`.

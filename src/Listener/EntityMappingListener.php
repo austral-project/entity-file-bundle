@@ -284,10 +284,10 @@ class EntityMappingListener
     {
       throw new \LogicException(\sprintf('The public folder "%s" is not resolved: the folders of the private field %s::$%s cannot be checked.', $publicPath, $classname, $fieldname));
     }
-    $publicPath = self::realPath($publicPath);
+    $publicPath = $this->realPath($publicPath);
     foreach ([$path->upload, $path->thumbnail] as $folder)
     {
-      if (Path::isBasePath($publicPath, self::realPath($folder)))
+      if (Path::isBasePath($publicPath, $this->realPath($folder)))
       {
         throw new \LogicException(\sprintf('The private field %s::$%s stores its files in the public folder (%s) by %s: they would be served without access control. Choose a folder outside of the public folder.', $classname, $fieldname, $folder, $origin));
       }
@@ -302,7 +302,7 @@ class EntityMappingListener
    *
    * @return string
    */
-  protected static function realPath(string $path): string
+  protected function realPath(string $path): string
   {
     $path = Path::canonicalize($path);
     $missing = [];

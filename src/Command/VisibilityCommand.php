@@ -198,8 +198,8 @@ class VisibilityCommand extends Command
     $visibility = $isPrivate ? UploadParameters::VISIBILITY_PRIVATE : UploadParameters::VISIBILITY_PUBLIC;
 
     if (
-      !self::samePath($fieldFileMapping->path->upload, AustralTools::join($targetRoot, 'uploads', $slugger))
-      || !self::samePath($fieldFileMapping->path->thumbnail, AustralTools::join($targetRoot, 'thumbnail', $slugger))
+      !$this->samePath($fieldFileMapping->path->upload, AustralTools::join($targetRoot, 'uploads', $slugger))
+      || !$this->samePath($fieldFileMapping->path->thumbnail, AustralTools::join($targetRoot, 'thumbnail', $slugger))
     ) {
       $this->viewMessage("{$slugger}.{$fieldname}: #[Path] attribute, not moved (move its files by hand).", self::MESSAGE_TYPE_CAUTION);
 
@@ -297,7 +297,7 @@ class VisibilityCommand extends Command
    *
    * @return bool
    */
-  protected static function samePath(string $path, string $otherPath): bool
+  protected function samePath(string $path, string $otherPath): bool
   {
     return Path::canonicalize($path) === Path::canonicalize($otherPath);
   }

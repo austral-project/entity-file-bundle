@@ -256,7 +256,7 @@ class FileController
     $response = new Response();
     $response->headers->set('Content-Description', 'File Transfer');
     $response->headers->set('Content-Type', 'application/force-download');
-    $response->headers->set('Content-Disposition', $response->headers->makeDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, self::safeFilename($filename), self::asciiFilename($filename)));
+    $response->headers->set('Content-Disposition', $response->headers->makeDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, $this->safeFilename($filename), $this->asciiFilename($filename)));
     $response->headers->set('Content-Length', "{$this->fileDownloader->getSize()}");
     $response->headers->set('Expires', '0');
     $response->headers->set('Cache-Control', 'must-revalidate');
@@ -306,7 +306,7 @@ class FileController
       throw $this->notFound('EntityFileBundle: the thumbnail is empty or cannot be read.', $context + ['path' => $imagePath], LogLevel::ERROR);
     }
     $response->setContent($imageContent);
-    if ($mimeType = self::mimeType($imagePath))
+    if ($mimeType = $this->mimeType($imagePath))
     {
       $response->headers->set('Content-Type', $mimeType);
     }
@@ -339,8 +339,8 @@ class FileController
       $response = new BinaryFileResponse($filePath, Response::HTTP_OK, [], false, null, false, true);
     }
 
-    $response->headers->set('Content-Disposition', $response->headers->makeDisposition($disposition, self::safeFilename($filename), self::asciiFilename($filename)));
-    $response->headers->set('Content-Type', self::mimeType($filePath) ?? 'application/octet-stream');
+    $response->headers->set('Content-Disposition', $response->headers->makeDisposition($disposition, $this->safeFilename($filename), $this->asciiFilename($filename)));
+    $response->headers->set('Content-Type', $this->mimeType($filePath) ?? 'application/octet-stream');
     $response->headers->set('X-Content-Type-Options', 'nosniff');
     $response->headers->set('Content-Security-Policy', self::CONTENT_SECURITY_POLICY);
     $response->setPrivate();
@@ -530,7 +530,7 @@ class FileController
    *
    * @return string|null
    */
-  protected static function mimeType(string $filePath): ?string
+  protected function mimeType(string $filePath): ?string
   {
     $finfo = finfo_open(FILEINFO_MIME_TYPE);
     $mimeType = $finfo ? finfo_file($finfo, $filePath) : false;
@@ -553,7 +553,7 @@ class FileController
    *
    * @return string
    */
-  protected static function safeFilename(string $filename): string
+  protected function safeFilename(string $filename): string
   {
     $filename = str_replace(['/', '\\', "\0", "\r", "\n"], '_', $filename);
 
@@ -567,9 +567,9 @@ class FileController
    *
    * @return string
    */
-  protected static function asciiFilename(string $filename): string
+  protected function asciiFilename(string $filename): string
   {
-    $ascii = preg_replace('/[^\x20-\x7e]|[%\/\\\\"]/', '_', self::safeFilename($filename));
+    $ascii = preg_replace('/[^\x20-\x7e]|[%\/\\\\"]/', '_', $this->safeFilename($filename));
 
     return \is_string($ascii) && '' !== $ascii ? $ascii : 'file';
   }
