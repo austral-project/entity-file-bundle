@@ -27,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `FieldFileMapping::isPrivate()` and `FieldFileMapping::isPathInside()`; `ImageRender::getFieldFileMapping()` and `getObject()`; `FileDownloader::getObject()` and `getFieldFileMapping()`; `EntityMappingListener::PRIVATE_UPLOAD_PATH` and `PRIVATE_THUMBNAIL_PATH`.
 - Optional arguments: `ImageRender::initRender(…, ?FileInterface $object = null)`; `FileController::__construct()` receives `?AuthorizationCheckerInterface`, `?LoggerInterface`, the private path, the X-Accel-Redirect options, `$debug` (`%kernel.debug%`) and `$accessRole` (`%austral_entity_file.private.access_role%`).
 - Dependencies `psr/log` and `symfony/security-core`; `symfony/security-bundle` is suggested.
+- `Event\FileOwnerEvent` (`austral.entity_file.file_owner`, `FileOwnerEvent::NAME`): "which objects hold this file?". A bundle that decides the access to a private file from the object that shows it dispatches it with the `PrivateFile` (`getPrivateFile()`); the bundles that know the owners answer with `addOwner(object $owner, bool $public = false)`. `getOwners()` returns the owners in the order they were given, each once; `isPublicOwner(object $owner)` tells whether an owner was given as public (an owner given once as public stays public). entity-file-bundle does not dispatch it: seo-bundle does (voter `AUSTRAL_FILE_ACCESS`), and content-block-bundle answers it.
+- Dependency `symfony/event-dispatcher-contracts`.
 
 ### Changed
 

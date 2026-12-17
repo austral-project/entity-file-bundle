@@ -31,6 +31,7 @@
     "symfony/config": "^7.4",
     "symfony/console": "^7.4",
     "symfony/dependency-injection": "^7.4",
+    "symfony/event-dispatcher-contracts": "^3.5",
     "symfony/filesystem": "^7.4",
     "symfony/form": "^7.4",
     "symfony/html-sanitizer": "^7.4",

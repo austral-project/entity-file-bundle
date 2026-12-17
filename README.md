@@ -162,6 +162,51 @@ thumbnail, the `type`, `mode`, `width` and `height` asked. They are `null` for a
 
 Without SecurityBundle (no `security.authorization_checker` service), every private file is refused.
 
+### Owners of a file
+
+The entity of a `PrivateFile` is not always the object that shows the file: the file of a block of content belongs to
+the value of the block, and the block is shown on a page. A voter that decides the access from the object that shows
+the file (the protection of the URL of a page, with seo-bundle) asks it with the event
+`Austral\EntityFileBundle\Event\FileOwnerEvent` (`austral.entity_file.file_owner`, `FileOwnerEvent::NAME`).
+entity-file-bundle does not dispatch it.
+
+| Method | Effect |
+|--------|--------|
+| `getPrivateFile()` | The file asked: its entity, its field and its mapping |
+| `addOwner(object $owner, bool $public = false)` | Adds an object that holds the file; an object already given is kept once |
+| `getOwners()` | The owners, in the order they were given |
+| `isPublicOwner(object $owner)` | Whether the owner was given as public; an owner given once as public stays public |
+
+A file used by several objects has several owners. Give an owner as public (`$public = true`) when its files are open
+to everyone, for example an object shown on several pages. With seo-bundle, a public owner without URL opens the file
+to everyone, and an owner with a URL always follows the rules of its URL.
+
+A listener of the application:
+
+```php
+use App\Entity\Attachment;
+use Austral\EntityFileBundle\Event\FileOwnerEvent;
+
+final class AttachmentFileOwnerListener
+{
+    public function __invoke(FileOwnerEvent $event): void
+    {
+        $object = $event->getPrivateFile()->object;
+        if ($object instanceof Attachment && null !== $object->getArticle()) {
+            $event->addOwner($object->getArticle());
+        }
+    }
+}
+```
+
+```yaml
+# config/services.yaml
+services:
+    App\Listener\AttachmentFileOwnerListener:
+        tags:
+            - { name: kernel.event_listener, event: austral.entity_file.file_owner }
+```
+
 ### Firewall
 
 A firewall must cover the routes `/thumbnail` and `/download`. Without it, a refused access is a 500 instead of the
