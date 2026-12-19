@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `UploadParameters::$altField` (optional argument `altField` of the constructor): property of the alternative text of a picture.
+- `Bridge\Form\Listener\UploadFormListener` adds to the modal of the editor of the file (`popup-editor-<field>`) a `TextField` for the name of the file (`virtualNameField`) and, for a picture, a `TextField` for its alternative text (`altField`), labels `fields.reelname.entitled` and `fields.alt.entitled` (domain `austral`, `UploadFormListener::TRANSLATION_DOMAIN`, translated in en and fr). An input declared by the Admin class is kept; a modal `popup-editor-<field>` of the Admin class, in any node of the layout, is reused.
 - Unit tests for `EntityFileTrait`, `EntityFileCropperTrait` and the cropper check of `EntityMappingListener`.
 - The entity mapping throws a `\LogicException` when an entity uses `EntityFileCropperTrait` or `EntityFileCropperTranslateMasterTrait` without implementing `CropperInterface`.
 - `composer-require-checker.json`: symbols of the optional bundles used by `src/Bridge/` are whitelisted.
@@ -32,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **BREAKING** The property named by `virtualNameField` (and by `altField`) of `#[UploadParameters]` is now an input of the forms: it must be readable and writable (getter and setter, or public property). The modal of the editor is also added for a required file without cropper when it has one of these inputs.
 - **BREAKING** The protected helper methods are no longer static: `FileController::mimeType()`, `safeFilename()` and `asciiFilename()`; `ImageRender::isPathSegment()`; `VisibilityCommand::samePath()`; `EntityMappingListener::realPath()`. A subclass that overrides one of them declares it without `static`.
 - **BREAKING** Every PHP file is in strict mode (`declare(strict_types=1)`): a scalar of the wrong type given to a method of the bundle (an `int` for a `string`, a numeric string for an `int`…) throws a `TypeError` instead of being converted
 - Configuration check of the uploads: a card by rule and by file field (`group` of `ConfigurationCheck`), with a line by information (the rule and its status, the maximum size, the MIME types one by line, the size of the images, the upload folder: `configuration.check.uploads.lines.*`) instead of one line joining them; description of the category `configuration.descriptions.uploads`.

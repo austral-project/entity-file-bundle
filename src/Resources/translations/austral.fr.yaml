@@ -41,6 +41,10 @@ fields:
     entitled:                       Génération du recadrage par clé
   deleteFiles:
     entitled:                       Supprimer les fichiers
+  alt:
+    entitled:                       Texte alternatif
+  reelname:
+    entitled:                       Nom du fichier
 
 cropper:
   desktop:

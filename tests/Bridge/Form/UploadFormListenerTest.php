@@ -24,6 +24,7 @@ use Austral\EntityFileBundle\Exception\FormUploadException;
 use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 use Austral\EntityFileBundle\File\Upload\FileUploader;
 use Austral\EntityFileBundle\Tests\Fixtures\FileEntity;
+use Austral\EntityFileBundle\Tests\Fixtures\PictureEntity;
 use Austral\EntityFileBundle\Validator\SvgSecurity;
 use Austral\FormBundle\Constraint\DoctrineConstraintGuesser;
 use Austral\FormBundle\Event\FormEvents;
@@ -33,6 +34,7 @@ use Austral\FormBundle\Form\Extension\PresentationTypeExtension;
 use Austral\FormBundle\Form\Type\AustralFormType;
 use Austral\FormBundle\Handler\FormHandler;
 use Austral\FormBundle\Layout\Fieldset;
+use Austral\FormBundle\Layout\Group;
 use Austral\FormBundle\Layout\Modal;
 use Austral\FormBundle\Mapper\FormMapper;
 use Austral\FormBundle\Mapper\FormMapperFactory;
@@ -223,6 +225,111 @@ final class UploadFormListenerTest extends TestCase
     });
   }
 
+  public function testTheEditorHasTheNameAndTheAlternativeTextOfAPicture(): void
+  {
+    $mapper = $this->pictureMapper(new UploadParameters('image', false, ['image/png', 'image/jpeg'], virtualNameField: 'imageReelname', altField: 'imageAlt'));
+
+    $modal = $mapper->findNode('modal-popup-editor-image');
+    self::assertInstanceOf(Modal::class, $modal);
+    self::assertSame(['imageReelname', 'imageAlt'], $modal->getFieldNames());
+    $name = $mapper->getField('imageReelname');
+    $alt = $mapper->getField('imageAlt');
+    self::assertInstanceOf(TextField::class, $name);
+    self::assertInstanceOf(TextField::class, $alt);
+    self::assertSame('fields.reelname.entitled', $name->getLabel());
+    self::assertSame('fields.alt.entitled', $alt->getLabel());
+    self::assertFalse($alt->isRequired());
+    self::assertSame(UploadFormListener::TRANSLATION_DOMAIN, $alt->getSymfonyOptions()['translation_domain'], 'Labels translated by entity-file, whatever the domain of the form.');
+  }
+
+  public function testNoAlternativeTextForAFileThatIsNotAPicture(): void
+  {
+    $mapper = $this->pictureMapper(new UploadParameters('image', false, ['application/pdf'], virtualNameField: 'imageReelname', altField: 'imageAlt'));
+
+    $modal = $mapper->findNode('modal-popup-editor-image');
+    self::assertInstanceOf(Modal::class, $modal);
+    self::assertSame(['imageReelname'], $modal->getFieldNames());
+    self::assertFalse($mapper->hasField('imageAlt'));
+  }
+
+  public function testARequiredFileWithANameHasItsEditor(): void
+  {
+    // Without cropper, a required file had no modal: the inputs of its name and its alternative text need one
+    $mapper = $this->pictureMapper(new UploadParameters('image', true, ['image/png'], virtualNameField: 'imageReelname', altField: 'imageAlt'));
+
+    $modal = $mapper->findNode('modal-popup-editor-image');
+    self::assertInstanceOf(Modal::class, $modal);
+    self::assertSame('image', $modal->getFieldname());
+    self::assertSame(['imageReelname', 'imageAlt'], $modal->getFieldNames());
+    self::assertFalse($mapper->hasField('imageDeleteFile'));
+  }
+
+  public function testWithoutNameNorAlternativeTextTheEditorIsEmpty(): void
+  {
+    $mapper = $this->pictureMapper(new UploadParameters('image', false, ['image/png']));
+
+    $modal = $mapper->findNode('modal-popup-editor-image');
+    self::assertInstanceOf(Modal::class, $modal);
+    self::assertSame([], $modal->getFieldNames());
+  }
+
+  public function testTheFieldsAndTheModalOfTheAdminAreKept(): void
+  {
+    $parameters = new UploadParameters('image', false, ['image/png'], virtualNameField: 'imageReelname', altField: 'imageAlt');
+    $mapper = $this->pictureMapper($parameters, static function (FormMapper $mapper): void {
+      $group = $mapper->addFieldset('main')
+        ->add(UploadField::create('image'))
+        ->add(TextField::create('imageAlt', ['label' => 'admin.alt']))
+        ->addGroup('editor', false);
+      $group->addModal('popup-editor-image', 'image', ['modal' => ['class' => 'admin-modal']]);
+    });
+
+    $alt = $mapper->getField('imageAlt');
+    self::assertInstanceOf(TextField::class, $alt);
+    self::assertSame('admin.alt', $alt->getLabel(), 'An input declared by the Admin class is not replaced.');
+    $fieldset = $mapper->getFieldset('main');
+    self::assertInstanceOf(Fieldset::class, $fieldset);
+    self::assertSame(['image', 'imageAlt'], $fieldset->getFieldNames());
+
+    $group = $fieldset->findNode('group-editor');
+    self::assertInstanceOf(Group::class, $group);
+    $modal = $group->childNode('modal-popup-editor-image');
+    self::assertInstanceOf(Modal::class, $modal);
+    self::assertSame('admin-modal', $modal->getModalOptions()['class']);
+    self::assertSame(['imageReelname'], $modal->getFieldNames(), 'The modal of the Admin class receives the input it does not have.');
+    self::assertSame([], array_filter($mapper->getNodes(), static fn ($node): bool => $node instanceof Modal), 'No second modal at the root of the form.');
+  }
+
+  public function testTheNameAndTheAlternativeTextAreSubmitted(): void
+  {
+    $object = new PictureEntity();
+    $mapper = $this->pictureMapper(new UploadParameters('image', false, ['image/png'], virtualNameField: 'imageReelname', altField: 'imageAlt'), null, $object);
+    $form = $this->form($mapper, $object);
+
+    $form->submit(['imageReelname' => 'Lake.png', 'imageAlt' => 'A lake at dawn']);
+
+    self::assertTrue($form->isSynchronized());
+    self::assertSame('Lake.png', $object->getImageReelname());
+    self::assertSame('A lake at dawn', $object->getImageAlt());
+    self::assertSame('austral', $form->get('imageAlt')->getConfig()->getOption('translation_domain'));
+  }
+
+  /**
+   * @param UploadParameters                  $uploadParameters
+   * @param (\Closure(FormMapper): void)|null $configure        Fields of the Admin class, an upload field "image" by default
+   * @param PictureEntity|null                $object
+   *
+   * @return FormMapper
+   */
+  private function pictureMapper(UploadParameters $uploadParameters, ?\Closure $configure = null, ?PictureEntity $object = null): FormMapper
+  {
+    $this->imageMapping = $this->fieldMapping($uploadParameters);
+
+    return new FormMapperFactory($this->dispatcher)->create('form_austral', PictureEntity::class, $object, $configure ?? static function (FormMapper $mapper): void {
+      $mapper->addFieldset('main')->add(UploadField::create('image'));
+    });
+  }
+
   /**
    * @param UploadField                   $field
    * @param FieldFileMapping<object>|null $fieldMapping
@@ -254,12 +361,12 @@ final class UploadFormListenerTest extends TestCase
   }
 
   /**
-   * @param FormMapper      $mapper
-   * @param FileEntity|null $object
+   * @param FormMapper                    $mapper
+   * @param FileEntity|PictureEntity|null $object
    *
    * @return FormInterface<mixed>
    */
-  private function form(FormMapper $mapper, ?FileEntity $object = null): FormInterface
+  private function form(FormMapper $mapper, FileEntity|PictureEntity|null $object = null): FormInterface
   {
     return Forms::createFormFactoryBuilder()
       ->addExtension(new HttpFoundationExtension())

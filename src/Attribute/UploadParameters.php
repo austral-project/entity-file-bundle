@@ -60,9 +60,20 @@ final class UploadParameters extends AustralEntityAttribute implements EntityFil
   public ?string $sizeMax = null;
 
   /**
+   * Property of the name of the file shown to the visitor: an input of the modal of the editor of the file
+   * (entity-file-bundle adds it to the form).
+   *
    * @var string|null
    */
   public ?string $virtualNameField = null;
+
+  /**
+   * Property of the alternative text of the picture: an input of the modal of the editor of the file, for a picture
+   * only (entity-file-bundle adds it to the form).
+   *
+   * @var string|null
+   */
+  public ?string $altField = null;
 
   /**
    * @var string
@@ -89,6 +100,7 @@ final class UploadParameters extends AustralEntityAttribute implements EntityFil
    * @param string|null        $sizeMax
    * @param string|null        $virtualNameField
    * @param string|null        $visibility       public or private, null: the rule of the configuration
+   * @param string|null        $altField         Property of the alternative text of the picture
    */
   public function __construct(
     string $configName,
@@ -97,12 +109,14 @@ final class UploadParameters extends AustralEntityAttribute implements EntityFil
     ?string $sizeMax = null,
     ?string $virtualNameField = null,
     ?string $visibility = null,
+    ?string $altField = null,
   ) {
     $this->configName = $configName;
     $this->isRequired = $isRequired;
     $this->mimeTypes = $mimeTypes;
     $this->sizeMax = $sizeMax;
     $this->virtualNameField = $virtualNameField;
+    $this->altField = $altField;
     if (null !== $visibility)
     {
       $this->setVisibility($visibility);
@@ -140,6 +154,8 @@ final class UploadParameters extends AustralEntityAttribute implements EntityFil
   }
 
   /**
+   * Type of the file: "picture" when every MIME type accepted is an image, "file" otherwise.
+   *
    * @return string
    */
   public function getTypeFile(): string

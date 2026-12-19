@@ -107,6 +107,7 @@ The bridge with form-bundle requires `austral/form-bundle` `^4.0` and follows it
 
 - The upload fields are configured, and the hidden fields and the editor modal are added, when the mapper is created by `FormMapperFactory` (`austral.form.mapper_factory`): a form built from a mapper created with `new FormMapper()` gets the constraints but not the hidden fields.
 - The editor modal is `popup-editor-<field>` with the template `uploadEditor` (option `modal.template`); the `popin.id` option no longer exists.
+- The editor modal receives an input for the name of the file (`virtualNameField` of `#[UploadParameters]`) and, for a picture, for its alternative text (new option `altField`): remove the `TextField` of these properties and the `addModal('popup-editor-<field>', …)` from your Admin classes, and add `altField: '<property>'` to the attribute. The property named by `virtualNameField` or `altField` must have a getter and a setter. An input or a modal kept in the Admin class is not duplicated.
 - `FormUploadException` is still thrown when an upload fails; the form status `exception` no longer exists.
 - In the templates, read the description of the current file in `form.vars.austral.widget.file` instead of `field.uploadFileParameters.file`.
 

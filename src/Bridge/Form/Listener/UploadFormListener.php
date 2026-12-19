@@ -24,8 +24,10 @@ use Austral\FormBundle\Event\FieldBuildEvent;
 use Austral\FormBundle\Event\FormMapperEvent;
 use Austral\FormBundle\Event\FormProcessEvent;
 use Austral\FormBundle\Field\SymfonyField;
+use Austral\FormBundle\Field\TextField;
 use Austral\FormBundle\Field\UploadField;
 use Austral\FormBundle\Layout\Fieldset;
+use Austral\FormBundle\Layout\Modal;
 use Austral\FormBundle\Mapper\FormMapper;
 use Symfony\Component\Form\Extension\Core\Type\HiddenType;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
@@ -39,7 +41,8 @@ use Symfony\Component\Validator\Constraints\NotNull;
  * Integrates the files of entity-file in the Austral forms (form-bundle 4):
  *  - configure_after: each UploadField of a FileInterface form is configured from its Doctrine file mapping
  *    (MIME types, size, messages, croppers, image sizes), and the hidden fields it needs are added (deletion
- *    of the file, cropper data) with the modal of the editor;
+ *    of the file, cropper data) with the modal of the editor, which has the inputs of the name of the file
+ *    (UploadParameters::$virtualNameField) and of the alternative text of a picture (UploadParameters::$altField);
  *  - field.build: an upload field is never required by the form (the required file is checked on submit),
  *    and receives Length and SvgSecurity; File and Image are added by UploadField itself, from its options;
  *  - submit: the required files are checked;
@@ -54,6 +57,11 @@ final class UploadFormListener
    * Fieldset of the hidden fields added by entity-file (not shown).
    */
   public const string HIDDEN_FIELDSET = 'hidden';
+
+  /**
+   * Translation domain of the labels of the inputs added to the modal of the editor (translations of entity-file).
+   */
+  public const string TRANSLATION_DOMAIN = 'austral';
 
   /**
    * @param FileUploader<object> $fileUploader
@@ -235,13 +243,63 @@ final class UploadFormListener
       ]));
     }
 
-    if ($field->getCropper() || !$parameters->isRequired)
+    // Inputs of the modal of the editor: the name of the file shown to the visitor and, for a picture, its alternative
+    // text. An input already declared by the Admin class is kept as it is.
+    $editorFields = [];
+    if ($parameters->virtualNameField && !$mapper->hasField($parameters->virtualNameField))
     {
-      $mapper->addModal("popup-editor-{$name}", $name, [
-        'button' => ['label' => 'actions.picture.edit', 'picto' => '', 'class' => 'button-action'],
-        'modal' => ['template' => 'uploadEditor'],
-      ]);
+      $editorFields[] = $this->editorField($parameters->virtualNameField, 'fields.reelname.entitled');
     }
+    if ($parameters->altField && 'picture' === $field->getTypeFile() && !$mapper->hasField($parameters->altField))
+    {
+      $editorFields[] = $this->editorField($parameters->altField, 'fields.alt.entitled');
+    }
+
+    if ($field->getCropper() || !$parameters->isRequired || $editorFields)
+    {
+      $this->editorModal($mapper, $name)->adds($editorFields);
+    }
+  }
+
+  /**
+   * The modal of the editor of the file: the one already added to the form (by the Admin class, in any node of the
+   * layout), otherwise a new modal at the root of the form.
+   *
+   * @param FormMapper $mapper
+   * @param string     $name   Name of the upload field
+   *
+   * @return Modal
+   */
+  private function editorModal(FormMapper $mapper, string $name): Modal
+  {
+    $modal = $mapper->findNode(Modal::TYPE.'-'.Modal::slug("popup-editor-{$name}"));
+    if ($modal instanceof Modal)
+    {
+      return $modal;
+    }
+
+    return $mapper->addModal("popup-editor-{$name}", $name, [
+      'button' => ['label' => 'actions.picture.edit', 'picto' => '', 'class' => 'button-action'],
+      'modal' => ['template' => 'uploadEditor'],
+    ]);
+  }
+
+  /**
+   * An input of the modal of the editor, on a property of the object (name of the file, alternative text), its label
+   * translated by entity-file.
+   *
+   * @param string $property
+   * @param string $label
+   *
+   * @return TextField
+   */
+  private function editorField(string $property, string $label): TextField
+  {
+    return TextField::create($property, [
+      'label' => $label,
+      'required' => false,
+      'form_options' => ['translation_domain' => self::TRANSLATION_DOMAIN],
+    ]);
   }
 
   /**

@@ -74,6 +74,30 @@ When [austral/admin-bundle](https://github.com/austral-project/admin-bundle) 4 i
 one card for each file field of the entities, with its maximum size, accepted MIME types, size of the images and upload folder. A rule without
 maximum size or that accepts every MIME type is a warning: set `size.max` and `mimeTypes` in `austral_entity_file.uploads`.
 
+## Name and alternative text of a file
+
+In an Austral form (form-bundle 4), the button "Edit" of an upload field opens the modal of the editor of the file
+(`popup-editor-<field>`). entity-file adds to it an input for the name of the file shown to the visitor
+(`virtualNameField`) and, for a picture (every accepted MIME type is an image), an input for its alternative text
+(`altField`). Both are properties of the entity, read and written like any other field:
+
+```php
+use Austral\EntityFileBundle\Attribute as AustralFile;
+
+#[AustralFile\UploadParameters(configName: 'default_image', virtualNameField: 'imageReelname', altField: 'imageAlt')]
+protected ?string $image = null;
+
+protected ?string $imageReelname = null;   // with its getter and setter
+
+protected ?string $imageAlt = null;        // with its getter and setter
+```
+
+The labels are translated by entity-file (`fields.reelname.entitled`, `fields.alt.entitled`, domain `austral`). An
+input already declared by the Admin class (same field name) is kept as it is, and a modal `popup-editor-<field>` already
+added by the Admin class, in any node of the layout, receives the inputs it does not have. The modal is added for a
+required file too when it has one of these inputs. With design-bundle, these inputs are shown in the modal of the
+upload field, under the informations of the file.
+
 ## Private files
 
 By default, the files are public: they are stored in `public/uploads` and `public/thumbnail`, and anyone with the URL can read them.

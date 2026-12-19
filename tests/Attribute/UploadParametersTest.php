@@ -59,6 +59,16 @@ final class UploadParametersTest extends TestCase
     self::assertSame('name', $uploadParameters->virtualNameField);
   }
 
+  public function testTheAlternativeTextOfAPicture(): void
+  {
+    $uploadParameters = new UploadParameters('default_image', mimeTypes: ['image/png'], virtualNameField: 'imageReelname', altField: 'imageAlt');
+
+    self::assertSame('imageAlt', $uploadParameters->altField);
+    self::assertSame('imageReelname', $uploadParameters->virtualNameField);
+    self::assertSame('picture', $uploadParameters->getTypeFile());
+    self::assertNull(new UploadParameters('default_image')->altField, 'No alternative text by default.');
+  }
+
   public function testSetVisibility(): void
   {
     $uploadParameters = new UploadParameters('default_file');

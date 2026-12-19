@@ -8,6 +8,8 @@
     "Austral\\FormBundle\\Event\\FormProcessEvent",
     "Austral\\FormBundle\\Field\\SymfonyField",
     "Austral\\FormBundle\\Field\\UploadField",
+    "Austral\\FormBundle\\Field\\TextField",
+    "Austral\\FormBundle\\Layout\\Modal",
     "Austral\\FormBundle\\Layout\\Fieldset",
     "Austral\\FormBundle\\Mapper\\FormMapper",
     "exif_read_data"

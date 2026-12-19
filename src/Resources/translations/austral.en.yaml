@@ -41,6 +41,10 @@ fields:
     entitled:                       Generate cropper by key
   deleteFiles:
     entitled:                       Delete files
+  alt:
+    entitled:                       Alternative text
+  reelname:
+    entitled:                       File name
 
 cropper:
   desktop:
