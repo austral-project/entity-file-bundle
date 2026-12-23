@@ -61,7 +61,7 @@ class AustralEntityFileExtension extends Extension
     // public folder defined by the project, read before parameters.yaml gives its default value
     $projectPublicPath = $container->hasParameter('austral.file.public.path') ? $container->getParameter('austral.file.public.path') : null;
 
-    $loader = new YamlFileLoader($container, new FileLocator(__DIR__.'/../Resources/config'));
+    $loader = new YamlFileLoader($container, new FileLocator(\dirname(__DIR__, 2).'/config'));
     $loader->load('parameters.yaml');
     $this->checkPrivatePath($container, \is_string($projectPublicPath) && '' !== $projectPublicPath ? $projectPublicPath : null);
     $loader->load('services.yaml');

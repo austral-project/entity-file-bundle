@@ -58,7 +58,7 @@ overrides, and a value that is not set keeps the default one.
 ```yaml
 # config/routes/austral_entity_file.yaml: thumbnails and downloads
 austral_entity_file:
-    resource: '@AustralEntityFileBundle/Resources/config/routes.yaml'
+    resource: '@AustralEntityFileBundle/config/routes.yaml'
 ```
 
 With the [Austral recipes](https://github.com/austral-project/recipes), Flex creates both files.

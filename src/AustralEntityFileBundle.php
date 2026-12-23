@@ -21,6 +21,8 @@ use Symfony\Component\HttpKernel\Bundle\Bundle;
 /**
  * Austral EntityFile Bundle.
  *
+ * Its resources follow the structure recommended by Symfony, at the root of the package: config/ and translations/.
+ *
  * @author Matthieu Beurel <matthieu@austral.dev>
  */
 class AustralEntityFileBundle extends Bundle
@@ -29,5 +31,14 @@ class AustralEntityFileBundle extends Bundle
   {
     parent::build($container);
     $container->addCompilerPass(new EntityFileCompiler(), PassConfig::TYPE_BEFORE_OPTIMIZATION, 1000);
+  }
+
+  /**
+   * {@inheritDoc}
+   */
+  public function getPath(): string
+  {
+    // Modern structure: config/ and translations/ are at the root of the bundle
+    return \dirname(__DIR__);
   }
 }

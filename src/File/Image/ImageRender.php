@@ -87,6 +87,7 @@ class ImageRender
    */
   public function getObject(string $entityKey, string $id): ?FileInterface
   {
+    /** @var FileInterface<T>|null $object */
     $object = $this->mapping->getObject($entityKey, $id);
 
     return $object instanceof FileInterface ? $object : null;

@@ -201,6 +201,19 @@ still accepted `image/jpeg`, `image/png`…; in 4.0, only `image/webp`. List eve
 The skeleton `Resources/config/squelette/austral_entity_file.yaml` is removed (its keys `uploads.default.image` and
 `cropper` were refused). See the README for the configuration.
 
+### Structure of the bundle and routes
+
+The bundle follows the structure recommended by Symfony: `src/`, `config/` and `translations/` at the root of the package (the `Resources/` folder is removed). The import of the routes changes:
+
+```diff
+  # config/routes/austral_entity_file.yaml
+  austral_entity_file:
+-   resource: '@AustralEntityFileBundle/Resources/config/routes.yaml'
++   resource: '@AustralEntityFileBundle/config/routes.yaml'
+```
+
+The routes `austral_entity_file_thumbnail` and `austral_entity_file_download` keep their names and paths.
+
 ### Updating a project
 
 ```bash
