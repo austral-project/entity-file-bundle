@@ -34,32 +34,33 @@ trait EntityFileCropperTranslateMasterTrait
   use EntityTranslateMasterTrait;
 
   /**
-   * @param bool $create creates the current translation when there is none (writes only)
-   *
    * @return CropperInterface|null
    *
    * @throws \Exception
    */
-  private function getTranslateCurrentCropper(bool $create = false): ?CropperInterface
+  private function getTranslateCurrentCropper(): ?CropperInterface
   {
     $translate = $this->getTranslateCurrent();
-    if (!$translate && $create && is_a($this->getTranslateClassname(), CropperInterface::class, true))
-    {
-      $translate = $this->createNewTranslateByLanguage();
-    }
 
     return $translate instanceof CropperInterface ? $translate : null;
   }
 
   /**
-   * Current translation for a write, created when needed.
+   * Current translation for a write, the first one is created when the entity has none.
    *
-   * @throws \LogicException when the translation class does not implement CropperInterface
+   * @param string $fieldname Field written, named by the exception
+   *
+   * @return CropperInterface
+   *
+   * @throws \LogicException when the translation class does not implement CropperInterface, or when the entity has
+   *                         translations but none in the current language
+   * @throws \Exception
    */
-  private function getCropperOrFail(): CropperInterface
+  private function getCropperOrFail(string $fieldname): CropperInterface
   {
-    return $this->getTranslateCurrentCropper(true)
-      ?? throw new \LogicException(sprintf('The translation class "%s" of "%s" must implement %s.', $this->getTranslateClassname(), static::class, CropperInterface::class));
+    $translate = is_a($this->getTranslateClassname(), CropperInterface::class, true) ? $this->getTranslateForWrite($fieldname) : null;
+
+    return $translate instanceof CropperInterface ? $translate : throw new \LogicException(sprintf('The translation class "%s" of "%s" must implement %s.', $this->getTranslateClassname(), static::class, CropperInterface::class));
   }
 
   /**
@@ -77,11 +78,12 @@ trait EntityFileCropperTranslateMasterTrait
    *
    * @return $this
    *
-   * @throws \LogicException when the translation class does not implement CropperInterface
+   * @throws \LogicException when the translation class does not implement CropperInterface, or when the entity has
+   *                         translations but none in the current language
    */
   public function setCropperData(array $cropperData): static
   {
-    $this->getCropperOrFail()->setCropperData($cropperData);
+    $this->getCropperOrFail('cropperData')->setCropperData($cropperData);
 
     return $this;
   }
@@ -113,11 +115,12 @@ trait EntityFileCropperTranslateMasterTrait
    *
    * @return $this
    *
-   * @throws \LogicException when the translation class does not implement CropperInterface
+   * @throws \LogicException when the translation class does not implement CropperInterface, or when the entity has
+   *                         translations but none in the current language
    */
   public function setGenerateCropperByKey(array $generateCropperByKey): static
   {
-    $this->getCropperOrFail()->setGenerateCropperByKey($generateCropperByKey);
+    $this->getCropperOrFail('generateCropperByKey')->setGenerateCropperByKey($generateCropperByKey);
 
     return $this;
   }
