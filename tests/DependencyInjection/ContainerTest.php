@@ -21,6 +21,7 @@ use Austral\EntityFileBundle\Command\VisibilityCommand;
 use Austral\EntityFileBundle\Controller\FileController;
 use Austral\EntityFileBundle\DependencyInjection\AustralEntityFileExtension;
 use Austral\EntityFileBundle\File\Download\FileDownloader;
+use Austral\EntityFileBundle\File\Upload\FileUploader;
 use Austral\EntityFileBundle\Listener\DoctrineListener;
 use Austral\EntityFileBundle\Security\PrivateFileVoter;
 use Austral\EntityFileBundle\TwigExtension\MediaTwig;
@@ -252,6 +253,23 @@ final class ContainerTest extends TestCase
     self::assertSame('/protected-uploads', self::propertyValue($controller, 'xAccelRedirectPrefix'));
     self::assertTrue(self::propertyValue($controller, 'debug'));
     self::assertSame('ROLE_ADMIN_ACCESS', self::propertyValue($controller, 'accessRole'));
+  }
+
+  /**
+   * The translator of the application is optional: without it, the error of a required file is in English.
+   *
+   * @return void
+   */
+  public function testTheUploaderReceivesTheTranslatorOfTheApplication(): void
+  {
+    $reference = self::loadExtension(withBridges: false)->getDefinition(FileUploader::class)->getArgument('$translator');
+    self::assertInstanceOf(Reference::class, $reference);
+    self::assertSame('translator', (string) $reference);
+    self::assertSame(ContainerInterface::IGNORE_ON_INVALID_REFERENCE, $reference->getInvalidBehavior());
+
+    $uploader = $this->compiledContainer(publicServices: true, withBridges: false)->get(FileUploader::class);
+    self::assertInstanceOf(FileUploader::class, $uploader);
+    self::assertNull(self::propertyValue($uploader, 'translator'));
   }
 
   /**

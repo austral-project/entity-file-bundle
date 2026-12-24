@@ -1,0 +1,9 @@
+# English translations of the validation messages ("validators" domain)
+"The SVG file contains potentially dangerous code (scripts or JavaScript events).": "The SVG file contains potentially dangerous code (scripts or JavaScript events)."
+"The SVG file cannot be read.": "The SVG file cannot be read."
+
+file:
+  errors:
+    maxSize:                        "The file is too large ({{ size }} {{ suffix }}). Allowed maximum size is {{ limit }} {{ suffix }}."
+    mimeTypes:                      "The format of this file is not accepted."
+    required:                       "This file is required."

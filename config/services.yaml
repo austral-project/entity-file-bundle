@@ -93,6 +93,7 @@ services:
       $cropper:               '@austral.entity_file.cropper'
       $cropperConfiguration:  '@austral.entity_file.cropper.config'
       $image:                 '@austral.entity_file.image'
+      $translator:            '@?translator'
 
   austral.entity_file.uploader:
     alias:    Austral\EntityFileBundle\File\Upload\FileUploader

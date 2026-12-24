@@ -31,6 +31,7 @@ use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\String\Slugger\AsciiSlugger;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 /**
  * Austral File Uploads services.
@@ -61,16 +62,18 @@ class FileUploader
   /**
    * UploadFiles constructor.
    *
-   * @param Mapping<T>           $mapping
-   * @param Cropper<T>           $cropper
-   * @param CropperConfiguration $cropperConfiguration
-   * @param Image<T>             $image
+   * @param Mapping<T>               $mapping
+   * @param Cropper<T>               $cropper
+   * @param CropperConfiguration     $cropperConfiguration
+   * @param Image<T>                 $image
+   * @param TranslatorInterface|null $translator           Translates the error of a required file
    */
   public function __construct(
     protected Mapping $mapping,
     protected Cropper $cropper,
     protected CropperConfiguration $cropperConfiguration,
     protected Image $image,
+    protected ?TranslatorInterface $translator = null,
   ) {
     $this->filesystem = new Filesystem();
     $this->slugger = new AsciiSlugger();
@@ -91,6 +94,8 @@ class FileUploader
   }
 
   /**
+   * Adds an error, already translated (file.errors.required, domain validators), to each required field without file.
+   *
    * @param FormInterface<mixed> $form
    * @param FileInterface<T>     $object
    *
@@ -114,7 +119,7 @@ class FileUploader
         if ($fieldFileMapping->getFieldname() && $form->has($fieldFileMapping->getFieldname()) && (!array_key_exists($fieldFileMapping->getFieldname(), $uploadedFiles) || !($uploadedFiles[$fieldFileMapping->getFieldname()] instanceof UploadedFile)))
         {
           $requiredFileSuccess = false;
-          $form->get($fieldFileMapping->getFieldname())->addError(new FormError('required'));
+          $form->get($fieldFileMapping->getFieldname())->addError(new FormError($this->translator?->trans('file.errors.required', [], 'validators') ?? 'This file is required.'));
         }
       }
     }

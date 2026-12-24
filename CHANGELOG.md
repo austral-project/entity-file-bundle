@@ -83,6 +83,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The errors of a file (too large, format, required) are sentences, in French and in English: their translations were in the domain `austral`, a constraint reads the domain `validators`, and a required file displayed `required`. `FileUploader` receives the translator (last argument, optional).
 - Cropping an image failed with a `TypeError` when a measure of cropper.js was not a whole number of pixels. The measures are rounded after the zoom and kept inside the image; nothing is cropped when they cannot be used.
 - `SvgSecurity` refused almost every SVG file (an element closed by `/>`, an XML header, an `ellipse`…). The file is now parsed as XML: a normal file is accepted, a file that contains code is refused (script, event handler, `javascript:` link, HTML element, `@import`, entity declared in the DOCTYPE…). A file that is not valid XML is refused with `unreadableMessage`.
 - Thumbnails: the mode `o` of `image()` crops the image to the size asked. It gave the same result as `i`.
