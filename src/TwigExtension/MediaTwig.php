@@ -72,14 +72,14 @@ class MediaTwig extends AbstractExtension
       'austral_entity_file.download_url' => new TwigFunction('download', [$this, 'download']),
       'austral_entity_file.image_url' => new TwigFunction('image', [$this, 'image']),
 
-      'austral_entity_file.exist' => new TwigFunction('austral_entity_file.exist', [$this, 'fileExist']),
-      'austral_entity_file.size' => new TwigFunction('austral_entity_file.size', [$this, 'fileSize']),
-      'austral_entity_file.mime_type' => new TwigFunction('austral_entity_file.mime_type', [$this, 'fileMimeType']),
-      'austral_entity_file.is_image' => new TwigFunction('austral_entity_file.is_image', [$this, 'isImage']),
-      'austral_entity_file.image_size' => new TwigFunction('austral_entity_file.image_size', [$this, 'imageSize']),
-      'austral_entity_file.path' => new TwigFunction('austral_entity_file.path', [$this, 'filePath']),
-      'austral_entity_file.image_ratio' => new TwigFunction('austral_entity_file.image_ratio', [$this, 'imageRatio']),
-      'austral_entity_file.parameters' => new TwigFunction('austral_entity_file.parameters', [$this, 'parameters']),
+      'austral_entity_file_exist' => new TwigFunction('austral_entity_file_exist', [$this, 'fileExist']),
+      'austral_entity_file_size' => new TwigFunction('austral_entity_file_size', [$this, 'fileSize']),
+      'austral_entity_file_mime_type' => new TwigFunction('austral_entity_file_mime_type', [$this, 'fileMimeType']),
+      'austral_entity_file_is_image' => new TwigFunction('austral_entity_file_is_image', [$this, 'isImage']),
+      'austral_entity_file_image_size' => new TwigFunction('austral_entity_file_image_size', [$this, 'imageSize']),
+      'austral_entity_file_path' => new TwigFunction('austral_entity_file_path', [$this, 'filePath']),
+      'austral_entity_file_image_ratio' => new TwigFunction('austral_entity_file_image_ratio', [$this, 'imageRatio']),
+      'austral_entity_file_parameters' => new TwigFunction('austral_entity_file_parameters', [$this, 'parameters']),
     ];
   }
 

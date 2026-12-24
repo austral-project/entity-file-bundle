@@ -60,7 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **BREAKING** `EntityMappingListener` receives the parameter bag (`ParameterBagInterface $parameterBag`) instead of the service container, to replace the `%parameter%` placeholders of the upload paths.
 - **BREAKING** `DoctrineListener` is a Doctrine event listener (tag `doctrine.event_listener` on `preRemove`) and no longer implements `Doctrine\Common\EventSubscriber`. `preRemove()` receives a `Doctrine\ORM\Event\PreRemoveEventArgs` (it received `Doctrine\ORM\Event\LifecycleEventArgs`, removed in Doctrine ORM 3). The listener is registered on every connection (in 3.1, only on the `default` connection).
 - **BREAKING** `CompressCommand` receives `Compression` and `Mapping` through its constructor, and the event dispatcher through `setEventDispatcher()`.
-- **BREAKING** `MediaTwig` extends `AbstractExtension` and its service id is its class name (`twig.extension.media` is a private alias). The Twig names do not change.
+- **BREAKING** `MediaTwig` extends `AbstractExtension` and its service id is its class name (`twig.extension.media` is a private alias). The names of the filters do not change.
 - The setters of `EntityFileCropperTranslateMasterTrait` throw a `\LogicException` when the translation class does not implement `CropperInterface`.
 - **BREAKING** An entity with croppers is detected by `Austral\Contracts\File\CropperInterface` instead of the use of `EntityFileCropperTrait` (or `EntityTranslateMasterFileCropperTrait`): an entity that uses the trait must also implement the interface.
 - The dependencies used by the code are declared in `composer.json` (contracts, Doctrine, Symfony components, Twig), and `ext-fileinfo` is required. `ext-exif` and the optional Austral bundles are listed in `suggest`.
@@ -72,11 +72,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Thumbnails: the `?force` query parameter (regeneration) is honoured only when `kernel.debug` is true or for a user who has `private.access_role`; otherwise it is ignored.
 - Public responses of `FileController` (thumbnails and downloads) send `X-Content-Type-Options: nosniff` and the same `Content-Security-Policy` as the private files (`FileController::CONTENT_SECURITY_POLICY`). The public originals served directly by the web server from `public/uploads` are not concerned.
 - `FieldFileMapping::getObjectFilePath()` returns `null` when the value of the entity points outside of the folder of the field.
-- For a private field, the Twig function `austral_entity_file.path` and the filter `austral_entity_file_path` return `null`, and the absolute path is `null` (`file.path.absolute` of `austral_entity_file.parameters`, `path.absolute` of `form.vars.austral.widget.file`).
+- For a private field, the Twig function and the filter `austral_entity_file_path` return `null`, and the absolute path is `null` (`file.path.absolute` of `austral_entity_file_parameters`, `path.absolute` of `form.vars.austral.widget.file`).
+- **BREAKING** The Twig functions `austral_entity_file.<name>` are renamed `austral_entity_file_<name>`, like the filters (`exist`, `size`, `mime_type`, `is_image`, `image_size`, `path`, `image_ratio`, `parameters`): Twig reads the dot as an attribute of a variable, so they could not be called. `image()` and `download()` do not change.
+- The URL of an image (`image()`, `Generator::image()`) has a parameter `v` that changes when the file is replaced or cropped again: the browsers, which keep a public thumbnail for one year, showed the old image when the new file had the same name. The path and `download()` do not change.
+- **BREAKING** A file field of the translation of an entity has its own URLs and thumbnails by language: the segment `{id}` of the routes is `<id>@<language>` (`….../42@fr/image/…`), the language of the translation shown. The URLs without language still answer. The fields of the entity itself, and the entities that are not translated, do not change.
+- **BREAKING** `FileUploader::copyFilename()`, `copyFile()`, `deleteFileByFieldname()` and `deleteThumbnails()`, and the methods of `FieldFileMapping` that receive an object, accept an `EntityInterface` (an entity or one of its translations) instead of a `FileInterface`: a class that overrides one of them must use the new signature. `ImageRender::getObject()` has an optional third argument, the name of the field.
+- `FieldFileMapping::isTranslated()`: whether the field belongs to the translation of the entity. `File\Link\ObjectIdentifier` writes and reads the segment `{id}`.
+- The PHP extensions `dom`, `gd` and `libxml` are required; `symfony/html-sanitizer` is no longer a dependency.
 - `FileDownloader::init()` resets the entity, the field mapping and the file of the previous call.
 
 ### Fixed
 
+- Cropping an image failed with a `TypeError` when a measure of cropper.js was not a whole number of pixels. The measures are rounded after the zoom and kept inside the image; nothing is cropped when they cannot be used.
+- `SvgSecurity` refused almost every SVG file (an element closed by `/>`, an XML header, an `ellipse`…). The file is now parsed as XML: a normal file is accepted, a file that contains code is refused (script, event handler, `javascript:` link, HTML element, `@import`, entity declared in the DOCTYPE…). A file that is not valid XML is refused with `unreadableMessage`.
+- Thumbnails: the mode `o` of `image()` crops the image to the size asked. It gave the same result as `i`.
+- Thumbnails: a WebP image is resized like a JPEG or a PNG; it was sent in its original size. An animated WebP, which GD cannot read, is kept as it is: it can be uploaded (it failed with an exception), and it is neither resized, cropped nor compressed.
+- Translated entities with a file by language:
+  - removing a translation deleted the file of the current language of the entity, not its own; it deletes only its own files, and never the ones of the entity;
+  - removing the entity deletes the files of all its translations, not only of the current one;
+  - duplicating the entity or a translation (a language added in the admin) failed with a `TypeError` when the translation did not implement `FileInterface`; each copy has its own file in each language;
+  - an image of a language could be shown for another one: the URL and the thumbnail were the same.
+  - `FileUploader::uploadFile()` throws a `\LogicException` before moving the file when the entity has no translation in its current language: the name of the file was lost.
+- The messages `uploads.<rule>.errors.maxSize` and `errors.mimeTypes` of the configuration were never used.
+- Thumbnail with one dimension (`…/160x/…` or `…/x300/…`): `FileController::thumbnail()` failed with a `TypeError` (the empty segment of the route is a string, not `?int`). `$width` and `$height` are now the segments of the URL (`string`, empty or `0` when not given); a segment that is not a number gives a 404.
 - `EntityFileCropperTranslateMasterTrait` (`Bridge\EntityTranslate`): `setCropperData()` and `setGenerateCropperByKey()` returned `self` while `Austral\Contracts\File\CropperInterface` declares `static`: a translated entity using the trait and implementing `CropperInterface` failed to load ("Declaration … must be compatible"); they return `static`
 - Configuration check of the uploads: the label of a field (`Entity · field`) is shown as it is (`ConfigurationCheck::$translateLabel` false), it was given to the translator.
 - The getters of `EntityFileCropperTranslateMasterTrait` no longer fail when the entity has no current translation: they return an empty array, and reading never creates a translation.
@@ -89,6 +107,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The link generator (`austral.entity_file.link.generator`) read a `%locale%` parameter that a Symfony application does not define: the container could not be compiled (« You have requested a non-existent parameter "locale" »). It reads `%kernel.default_locale%` (`framework.default_locale`).
 
 ### Removed
+
+- **BREAKING** The keys `uploads.<rule>.croppers` and `uploads.<rule>.size.min` of the configuration, without effect: use the attribute `#[Croppers]` on the field.
+- **BREAKING** The option `--force` (`-f`) of `austral:file:compress`, without effect, and `UploadsConfiguration::getCropper()`, never called.
 
 - The skeleton `Resources/config/squelette/austral_entity_file.yaml`: it no longer matched the configuration (`uploads.default.image` and `cropper` are refused by Symfony). The [Austral recipe](https://github.com/austral-project/recipes) creates `config/packages/austral_entity_file.yaml` and `config/routes/austral_entity_file.yaml`.
 

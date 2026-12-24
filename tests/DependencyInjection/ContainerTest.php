@@ -70,7 +70,7 @@ final class ContainerTest extends TestCase
   ];
 
   /**
-   * Names available in Twig templates, as in 3.1.
+   * Names available in Twig templates.
    */
   private const array TWIG_FILTERS = [
     'austral_entity_file_download_url', 'austral_entity_file_exist', 'austral_entity_file_image_ratio',
@@ -80,9 +80,9 @@ final class ContainerTest extends TestCase
   ];
 
   private const array TWIG_FUNCTIONS = [
-    'austral_entity_file.exist', 'austral_entity_file.image_ratio', 'austral_entity_file.image_size',
-    'austral_entity_file.is_image', 'austral_entity_file.mime_type', 'austral_entity_file.parameters',
-    'austral_entity_file.path', 'austral_entity_file.size', 'download', 'image',
+    'austral_entity_file_exist', 'austral_entity_file_image_ratio', 'austral_entity_file_image_size',
+    'austral_entity_file_is_image', 'austral_entity_file_mime_type', 'austral_entity_file_parameters',
+    'austral_entity_file_path', 'austral_entity_file_size', 'download', 'image',
   ];
 
   /**

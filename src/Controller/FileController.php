@@ -99,15 +99,15 @@ class FileController
    * @param string      $fieldname
    * @param string      $type
    * @param string      $mode
-   * @param int|null    $width
-   * @param int|null    $height
+   * @param string      $width     segment of the URL: a number of pixels, empty or "0" when not given
+   * @param string      $height    segment of the URL: a number of pixels, empty or "0" when not given
    * @param string|null $value
    * @param string|null $extension
    *
    * @return Response
    *
-   * @throws NotFoundHttpException when the field is unknown, the size asked is out of bounds or the thumbnail cannot
-   *                               be rendered or read
+   * @throws NotFoundHttpException when the field is unknown, the size asked is not a number or out of bounds, or the
+   *                               thumbnail cannot be rendered or read
    */
   public function thumbnail(
     Request $request,
@@ -116,8 +116,8 @@ class FileController
     string $fieldname,
     string $type = 'original',
     string $mode = 'resize',
-    ?int $width = null,
-    ?int $height = null,
+    string $width = '',
+    string $height = '',
     ?string $value = null,
     ?string $extension = null
   ): Response {
@@ -129,20 +129,26 @@ class FileController
       throw $this->notFound('EntityFileBundle: thumbnail of an unknown file field.', $context);
     }
 
-    $width = $width ?: null;
-    $height = $height ?: null;
-    foreach (['width' => $width, 'height' => $height] as $dimensionName => $dimension)
+    $dimensions = [];
+    foreach (['width' => $width, 'height' => $height] as $dimensionName => $segment)
     {
-      if (null !== $dimension && ($dimension < 1 || $dimension > ImageRender::MAX_DIMENSION))
+      if ('' !== $segment && 1 !== preg_match('/^\d{1,9}\z/', $segment))
+      {
+        throw $this->notFound("EntityFileBundle: thumbnail {$dimensionName} is not a number.", $context + [$dimensionName => $segment]);
+      }
+      $dimension = (int) $segment ?: null;
+      if (null !== $dimension && $dimension > ImageRender::MAX_DIMENSION)
       {
         throw $this->notFound("EntityFileBundle: thumbnail {$dimensionName} out of bounds.", $context + [$dimensionName => $dimension]);
       }
+      $dimensions[$dimensionName] = $dimension;
     }
+    ['width' => $width, 'height' => $height] = $dimensions;
 
     $object = null;
     if ($fieldFileMapping->isPrivate())
     {
-      $object = $this->findPrivateObject($this->imageRender->getObject($entityKey, $id), $fieldFileMapping, $context);
+      $object = $this->findPrivateObject($this->imageRender->getObject($entityKey, $id, $fieldname), $fieldFileMapping, $context);
       $this->denyAccessUnlessGranted(new PrivateFile($object, $fieldname, $fieldFileMapping, $type, $mode, $width, $height));
       $this->checkPrivateFileExists($object, $fieldFileMapping, $context);
     }

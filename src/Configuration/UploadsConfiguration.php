@@ -69,26 +69,4 @@ class UploadsConfiguration extends BaseConfiguration
   {
     return $this->get("{$key}.path.thumbnail");
   }
-
-  /**
-   * getCropper
-   *
-   * @param string $key
-   *
-   * @return array<string, mixed>
-   */
-  public function getCropper(string $key): array
-  {
-    $listCropper = $this->get("{$key}.cropper", []);
-    $cropperFinal = [];
-    foreach ($listCropper as $cropperKey)
-    {
-      if ($this->cropperConfiguration->get($cropperKey))
-      {
-        $cropperFinal[$cropperKey] = $this->cropperConfiguration->get($cropperKey);
-      }
-    }
-
-    return $cropperFinal;
-  }
 }

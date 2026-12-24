@@ -194,12 +194,48 @@ The link generator uses `framework.default_locale` (`%kernel.default_locale%`) i
 
 ### Configuration of the uploads
 
-A list given by the application replaces the default list instead of its first items. Check the `mimeTypes` and
-`croppers` of `config/packages/austral_entity_file.yaml`: in 3.x, `mimeTypes: [image/webp]` on `default_image`
+A list given by the application replaces the default list instead of its first items. Check the `mimeTypes` of
+`config/packages/austral_entity_file.yaml`: in 3.x, `mimeTypes: [image/webp]` on `default_image`
 still accepted `image/jpeg`, `image/png`…; in 4.0, only `image/webp`. List every type you accept.
 
 The skeleton `Resources/config/squelette/austral_entity_file.yaml` is removed (its keys `uploads.default.image` and
 `cropper` were refused). See the README for the configuration.
+
+Remove the keys `uploads.<rule>.croppers` and `uploads.<rule>.size.min`: they had no effect, and Symfony now refuses
+them ("Unrecognized option"). The croppers of a field are given by the attribute `#[AustralFile\Croppers]`.
+
+The messages `uploads.<rule>.errors.maxSize` and `errors.mimeTypes` are now used: check them if you had set them.
+
+### Twig functions
+
+The functions `austral_entity_file.<name>` are renamed `austral_entity_file_<name>`, like the filters. `image()`,
+`download()` and the filters do not change.
+
+### Thumbnails
+
+The mode `o` of `image()` now crops the image to the size asked, and a WebP image is now resized. The thumbnails
+already created keep the old result: delete the folder `public/thumbnail` (and `thumbnail` in `austral_entity_file.private.path`), they are created again
+when they are asked.
+
+The URL of an image ends with a parameter `v` (`….jpg?v=2f15a9ba`): adapt a test or a script that compares the exact URL.
+
+### Files of the translated entities
+
+When a file field belongs to the translation of an entity, its URLs and its thumbnails have the language: `42@fr` instead
+of `42` in `/thumbnail/page/42@fr/image/…`. Use `image()` and `download()` to get them. The old URLs still answer, but the
+same thumbnail can be shown for two languages: delete `public/thumbnail` and replace the URLs written by hand.
+
+A class that extends `FileUploader` and overrides `copyFilename()`, `copyFile()`, `deleteFileByFieldname()` or
+`deleteThumbnails()` must accept an `EntityInterface` instead of a `FileInterface`.
+
+### SVG files
+
+An SVG file whose DOCTYPE declares entities (`<!ENTITY …>`, some old exports of Illustrator) is refused: export it again
+without them.
+
+### Compression command
+
+Remove the option `--force` (`-f`) of `austral:file:compress` from your scripts: it had no effect, and is now refused.
 
 ### Structure of the bundle and routes
 

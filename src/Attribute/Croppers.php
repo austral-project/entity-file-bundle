@@ -32,14 +32,15 @@ use Austral\EntityBundle\Attribute\AustralEntityAttribute;
 final class Croppers extends AustralEntityAttribute implements EntityFileAttributeInterface
 {
   /**
-   * @var array<int, Cropper<T>|string> a cropper, or the key of a cropper of the configuration (austral_entity_file.croppers)
+   * @var array<array-key, Cropper<T>|string> a cropper, or the key of a cropper of the configuration (austral_entity_file.croppers);
+   *                                          by key of cropper once read by EntityMappingListener
    */
   public array $croppers = [];
 
   /**
    * Croppers constructor
    *
-   * @param array<int, Cropper<T>|string> $croppers a cropper, or the key of a cropper of the configuration
+   * @param array<array-key, Cropper<T>|string> $croppers a cropper, or the key of a cropper of the configuration
    */
   public function __construct(array $croppers = [])
   {

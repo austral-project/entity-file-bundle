@@ -171,6 +171,23 @@ class Image
   }
 
   /**
+   * Whether a file is an animated WebP, which GD cannot read: animation flag of the VP8X block of the RIFF header.
+   *
+   * @param string $filePath
+   *
+   * @return bool
+   */
+  public static function isAnimatedWebp(string $filePath): bool
+  {
+    $header = is_file($filePath) ? (string) file_get_contents($filePath, false, null, 0, 21) : '';
+
+    return 21 === \strlen($header)
+      && 'RIFF' === substr($header, 0, 4)
+      && 'WEBPVP8X' === substr($header, 8, 8)
+      && 0 !== (\ord($header[20]) & 0x02);
+  }
+
+  /**
    * @param int|float|null $width
    * @param int|float|null $height
    * @param string|null    $mode

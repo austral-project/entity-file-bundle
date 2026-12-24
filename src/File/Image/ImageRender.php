@@ -18,6 +18,7 @@ use Austral\EntityBundle\Mapping\Mapping;
 use Austral\EntityFileBundle\Configuration\UploadsConfiguration;
 use Austral\EntityFileBundle\File\Compression\Compression;
 use Austral\EntityFileBundle\File\Cropper\Cropper;
+use Austral\EntityFileBundle\File\Link\ObjectIdentifier;
 use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 use Austral\ToolsBundle\AustralTools;
 use Symfony\Component\Filesystem\Filesystem;
@@ -80,22 +81,24 @@ class ImageRender
   /**
    * Entity of a file, before any render (FileController votes on it for a private field).
    *
-   * @param string $entityKey Class or slugger of the entity
-   * @param string $id
+   * @param string      $entityKey Class or slugger of the entity
+   * @param string      $id        Id of the entity, with the language for a translated field (ObjectIdentifier)
+   * @param string|null $fieldname File field asked, needed to read the language in the id
    *
    * @return FileInterface<T>|null
    */
-  public function getObject(string $entityKey, string $id): ?FileInterface
+  public function getObject(string $entityKey, string $id, ?string $fieldname = null): ?FileInterface
   {
+    $fieldFileMapping = null !== $fieldname ? $this->getFieldFileMapping($entityKey, $fieldname) : null;
     /** @var FileInterface<T>|null $object */
-    $object = $this->mapping->getObject($entityKey, $id);
+    $object = $fieldFileMapping ? ObjectIdentifier::find($this->mapping, $fieldFileMapping, $entityKey, $id) : $this->mapping->getObject($entityKey, $id);
 
     return $object instanceof FileInterface ? $object : null;
   }
 
   /**
    * @param string                $entityKey
-   * @param string                $id
+   * @param string                $id        Id of the entity, with the language for a translated field
    * @param string                $fieldname
    * @param string                $type
    * @param string                $mode
@@ -160,7 +163,7 @@ class ImageRender
     if (!$object && (!$value || !$extension))
     {
       /** @var FileInterface<T>|null $object */
-      $object = $this->mapping->getObject($entityKey, $id);
+      $object = ObjectIdentifier::find($this->mapping, $fieldFileMapping, $entityKey, $id);
     }
     if ($object && (!$value || !$extension))
     {
@@ -190,7 +193,7 @@ class ImageRender
     if (!$object)
     {
       /** @var FileInterface<T>|null $object */
-      $object = $this->mapping->getObject($entityKey, $id);
+      $object = ObjectIdentifier::find($this->mapping, $fieldFileMapping, $entityKey, $id);
       if (!$object)
       {
         throw new \InvalidArgumentException("EntityFileBundle -> ImageRender : Not object {$entityKey} -> id : {$id}");
@@ -253,7 +256,7 @@ class ImageRender
       throw new \InvalidArgumentException('EntityFileBundle -> ImageRender : The file path leaves the storage of the field');
     }
 
-    if (('svg' != AustralTools::extension($reelFilePath) && 'webp' != AustralTools::extension($reelFilePath)) && ($width || $height))
+    if ('svg' != AustralTools::extension($reelFilePath) && ($width || $height) && !Image::isAnimatedWebp($reelFilePath))
     {
       $image = $this->imageLib->open($reelFilePath);
       $image->autoRotate();
@@ -263,9 +266,11 @@ class ImageRender
       }
       else
       {
-        $image->thumbnail($width, $height, $mode);
+        // "o-ratio" and "i-ratio" (suffix added by Generator) act as "o" and "i"
+        $image->thumbnail($width, $height, explode('-', $mode, 2)[0]);
       }
-      $image->save($imageThumbnailPathSave, ['webp']);
+      // a WebP image is already the webp version
+      $image->save($imageThumbnailPathSave, 'webp' === $originalExtension ? [] : ['webp']);
       if (!file_exists($imageThumbnailPath))
       {
         $imageThumbnailPath = $imageThumbnailPathSave;

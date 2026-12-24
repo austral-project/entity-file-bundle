@@ -33,12 +33,17 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\LogLevel;
+use Symfony\Component\Config\FileLocator;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Controller\ArgumentResolver;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\Routing\Loader\YamlFileLoader;
+use Symfony\Component\Routing\Matcher\UrlMatcher;
+use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 
@@ -444,7 +449,7 @@ final class FileControllerTest extends TestCase
     $subjects = [];
     $controller = $this->controller('public', self::PNG_VALUE, $this->checker(false, $hasRole, $attributes, $subjects), debug: $debug);
 
-    $response = $controller->thumbnail(Request::create('/thumbnail', 'GET', ['force' => '1']), 'document_entity', self::ID, 'document', 'original', 'resize', null, null, 'photo', 'png');
+    $response = $controller->thumbnail(Request::create('/thumbnail', 'GET', ['force' => '1']), 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
 
     self::assertSame(Response::HTTP_OK, $response->getStatusCode());
     self::assertSame($regenerated ? (string) base64_decode(self::PNG, true) : 'stale thumbnail', $response->getContent());
@@ -459,28 +464,30 @@ final class FileControllerTest extends TestCase
     $subjects = [];
     $controller = $this->controller('public', self::PNG_VALUE, $this->checker(false, true, $attributes, $subjects), debug: true);
 
-    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize', null, null, 'photo', 'png');
+    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
 
     self::assertSame('stale thumbnail', $response->getContent());
     self::assertSame([], $attributes);
   }
 
   /**
-   * @return iterable<string, array{string, int|null, int|null}>
+   * @return iterable<string, array{string, string, string}>
    */
   public static function dimensionsOutOfBounds(): iterable
   {
     foreach (['public', 'private'] as $visibility)
     {
-      yield "{$visibility}, width too large" => [$visibility, 4001, null];
-      yield "{$visibility}, height too large" => [$visibility, null, 4001];
-      yield "{$visibility}, negative width" => [$visibility, -1, null];
-      yield "{$visibility}, negative height" => [$visibility, 300, -20];
+      yield "{$visibility}, width too large" => [$visibility, '4001', ''];
+      yield "{$visibility}, height too large" => [$visibility, '', '4001'];
+      yield "{$visibility}, negative width" => [$visibility, '-1', ''];
+      yield "{$visibility}, negative height" => [$visibility, '300', '-20'];
+      yield "{$visibility}, width not a number" => [$visibility, 'abc', ''];
+      yield "{$visibility}, height with a unit" => [$visibility, '300', '200px'];
     }
   }
 
   #[DataProvider('dimensionsOutOfBounds')]
-  public function testADimensionOutOfBoundsIsA404BeforeAnyVoteOrLoading(string $visibility, ?int $width, ?int $height): void
+  public function testADimensionOutOfBoundsIsA404BeforeAnyVoteOrLoading(string $visibility, string $width, string $height): void
   {
     $checker = $this->createMock(AuthorizationCheckerInterface::class);
     $checker->expects(self::never())->method('isGranted');
@@ -491,18 +498,21 @@ final class FileControllerTest extends TestCase
   }
 
   /**
-   * @return iterable<string, array{int|null, int|null, string}>
+   * The segments of the URL "{width}x{height}" (empty when not given, e.g. "160x"), the dimensions given to the vote.
+   *
+   * @return iterable<string, array{string, string, string, int|null, int|null}>
    */
   public static function dimensionsInBounds(): iterable
   {
-    yield 'maximum width' => [4000, null, '4000x'];
-    yield 'minimum width, maximum height' => [1, 4000, '1x4000'];
-    yield 'zero: not given' => [0, 0, 'x'];
-    yield 'null: not given' => [null, null, 'x'];
+    yield 'maximum width, height empty' => ['4000', '', '4000x', 4000, null];
+    yield 'width empty, height' => ['', '300', 'x300', null, 300];
+    yield 'minimum width, maximum height' => ['1', '4000', '1x4000', 1, 4000];
+    yield 'zero: not given' => ['0', '0', 'x', null, null];
+    yield 'empty: not given' => ['', '', 'x', null, null];
   }
 
   #[DataProvider('dimensionsInBounds')]
-  public function testADimensionInBoundsIsAccepted(?int $width, ?int $height, string $sizeFolder): void
+  public function testADimensionInBoundsIsAccepted(string $width, string $height, string $sizeFolder, ?int $expectedWidth, ?int $expectedHeight): void
   {
     $thumbnailFolder = "{$this->root}/public/thumbnail/document_entity/".self::ID."/document/original/resize-ratio/{$sizeFolder}";
     mkdir($thumbnailFolder, 0o777, true);
@@ -515,8 +525,33 @@ final class FileControllerTest extends TestCase
     self::assertSame((string) base64_decode(self::PNG, true), $response->getContent());
   }
 
+  /**
+   * testAThumbnailWithOneDimensionIsServedFromItsRoute
+   * The segments of the route "{width}x{height}" (an empty one for a dimension not given, e.g. "160x") are given to the
+   * controller as Symfony gives them: strings.
+   *
+   * @return void
+   */
+  public function testAThumbnailWithOneDimensionIsServedFromItsRoute(): void
+  {
+    $routes = new YamlFileLoader(new FileLocator(\dirname(__DIR__, 2).'/config'))->load('routes.yaml');
+    $parameters = new UrlMatcher($routes, new RequestContext())->match('/thumbnail/document_entity/'.self::ID.'/document/original/resize/160x/photo.png');
+    self::assertSame('160', $parameters['width']);
+    self::assertSame('', $parameters['height']);
+    $request = Request::create('/thumbnail');
+    $request->attributes->add($parameters);
+    $thumbnailFolder = "{$this->root}/public/thumbnail/document_entity/".self::ID.'/document/original/resize-ratio/160x';
+    mkdir($thumbnailFolder, 0o777, true);
+    file_put_contents("{$thumbnailFolder}/photo.png", (string) base64_decode(self::PNG, true));
+    $controller = $this->controller('public', self::PNG_VALUE, null);
+
+    $response = $controller->thumbnail(...new ArgumentResolver()->getArguments($request, $controller->thumbnail(...)));
+
+    self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+  }
+
   #[DataProvider('dimensionsInBounds')]
-  public function testThePrivateFileOfTheVoteHasTheDimensionsGiven(?int $width, ?int $height, string $sizeFolder): void
+  public function testThePrivateFileOfTheVoteHasTheDimensionsGiven(string $width, string $height, string $sizeFolder, ?int $expectedWidth, ?int $expectedHeight): void
   {
     $subjects = [];
     $thumbnailFolder = "{$this->root}/storage/thumbnail/document_entity/".self::ID."/document/original/resize-ratio/{$sizeFolder}";
@@ -527,8 +562,8 @@ final class FileControllerTest extends TestCase
     $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize', $width, $height, 'photo', 'png');
 
     self::assertCount(1, $subjects);
-    self::assertSame($width ?: null, $subjects[0]->width);
-    self::assertSame($height ?: null, $subjects[0]->height);
+    self::assertSame($expectedWidth, $subjects[0]->width);
+    self::assertSame($expectedHeight, $subjects[0]->height);
   }
 
   // Public
@@ -567,7 +602,7 @@ final class FileControllerTest extends TestCase
 
     $request = Request::create('/thumbnail');
     $request->headers->set('If-None-Match', $etag);
-    $response = $controller->thumbnail($request, 'document_entity', self::ID, 'document', 'original', 'resize', null, null, 'photo', 'png');
+    $response = $controller->thumbnail($request, 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
 
     self::assertSame(Response::HTTP_NOT_MODIFIED, $response->getStatusCode());
     self::assertEmpty($response->getContent());
@@ -576,7 +611,7 @@ final class FileControllerTest extends TestCase
 
     $request = Request::create('/thumbnail');
     $request->headers->set('If-None-Match', 'W/"other"');
-    $response = $controller->thumbnail($request, 'document_entity', self::ID, 'document', 'original', 'resize', null, null, 'photo', 'png');
+    $response = $controller->thumbnail($request, 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
 
     self::assertSame(Response::HTTP_OK, $response->getStatusCode());
     self::assertSame((string) base64_decode(self::PNG, true), $response->getContent());
@@ -632,7 +667,7 @@ final class FileControllerTest extends TestCase
   {
     $controller = $this->controller('public', self::PNG_VALUE, null);
 
-    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', $type, $mode, null, null, $value, $extension), $controller);
+    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', $type, $mode, '', '', $value, $extension), $controller);
   }
 
   /**

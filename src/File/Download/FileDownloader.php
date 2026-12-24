@@ -15,6 +15,7 @@ namespace Austral\EntityFileBundle\File\Download;
 
 use Austral\Contracts\File\FileInterface;
 use Austral\EntityBundle\Mapping\Mapping;
+use Austral\EntityFileBundle\File\Link\ObjectIdentifier;
 use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 use Symfony\Contracts\Service\ResetInterface;
 
@@ -62,7 +63,7 @@ class FileDownloader implements ResetInterface
   /**
    * @param string $entityKey Slugger (or class name) of the entity
    * @param string $fieldname
-   * @param string $id
+   * @param string $id        Id of the entity, with the language for a translated field (ObjectIdentifier)
    *
    * @return $this
    *
@@ -72,12 +73,12 @@ class FileDownloader implements ResetInterface
   {
     $this->reset();
 
+    /** @var FieldFileMapping<T>|null $fieldFieldMapping */
+    $fieldFieldMapping = $this->mapping->getFieldsMappingByFieldname($entityKey, FieldFileMapping::class, $fieldname);
     /** @var FileInterface<T>|null $object */
-    $object = $this->mapping->getObject($entityKey, $id);
+    $object = $fieldFieldMapping ? ObjectIdentifier::find($this->mapping, $fieldFieldMapping, $entityKey, $id) : $this->mapping->getObject($entityKey, $id);
     if ($object)
     {
-      /** @var FieldFileMapping<T>|null $fieldFieldMapping */
-      $fieldFieldMapping = $this->mapping->getFieldsMappingByFieldname($object->getClassnameForMapping(), FieldFileMapping::class, $fieldname);
       if ($fieldFieldMapping)
       {
         $this->object = $object;

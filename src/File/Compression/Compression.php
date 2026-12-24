@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Austral\EntityFileBundle\File\Compression;
 
 use Austral\EntityFileBundle\Configuration\CompressionConfiguration;
+use Austral\EntityFileBundle\File\Image\Image;
 use Symfony\Component\HttpClient\NativeHttpClient;
 use Symfony\Component\Process\Process;
 use Symfony\Contracts\HttpClient\Exception\ClientExceptionInterface;
@@ -48,11 +49,19 @@ class Compression
   }
 
   /**
+   * Compresses a file, except an animated WebP, which would lose its animation.
+   *
    * @param string   $imageThumbnailPath
    * @param string[] $generateOtherFormat
+   *
+   * @return void
    */
   public function compress(string $imageThumbnailPath, array $generateOtherFormat = []): void
   {
+    if (Image::isAnimatedWebp($imageThumbnailPath))
+    {
+      return;
+    }
     if ($command = $this->compressionConfiguration->get('command', null))
     {
       if (true === str_contains($command, 'api://'))

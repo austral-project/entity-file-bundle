@@ -15,7 +15,9 @@ namespace Austral\EntityFileBundle\Tests\DependencyInjection;
 
 use Austral\EntityFileBundle\DependencyInjection\AustralEntityFileExtension;
 use Austral\EntityFileBundle\DependencyInjection\Compiler\EntityFileCompiler;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 /**
@@ -63,6 +65,32 @@ final class UploadsConfigurationTest extends TestCase
 
     self::assertSame('5M', $uploads['avatar']['size']['max'], 'It was [10M, 5M] with array_merge_recursive().');
     self::assertSame(['image/png'], $uploads['avatar']['mimeTypes']);
+  }
+
+  /**
+   * @return iterable<string, array{array<string, mixed>, string}>
+   */
+  public static function removedKeys(): iterable
+  {
+    yield 'croppers' => [['croppers' => ['desktop']], 'Unrecognized option "croppers" under "austral_entity_file.uploads.invoice"'];
+    yield 'size.min' => [['size' => ['min' => '1k', 'max' => '1M']], 'Unrecognized option "min" under "austral_entity_file.uploads.invoice.size"'];
+  }
+
+  /**
+   * Keys of 3.1 that no code reads.
+   *
+   * @param array<string, mixed> $rule
+   * @param string               $message
+   *
+   * @return void
+   */
+  #[DataProvider('removedKeys')]
+  public function testAKeyWithoutEffectIsRefused(array $rule, string $message): void
+  {
+    $this->expectException(InvalidConfigurationException::class);
+    $this->expectExceptionMessage($message);
+
+    $this->uploads(['uploads' => ['invoice' => $rule]]);
   }
 
   /**

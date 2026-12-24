@@ -68,58 +68,21 @@ class Cropper
         $cropperData = $fieldFileMapping->getCropperDataValue($object, $cropperKey);
       }
       $filePath = $fieldFileMapping->getObjectFilePath($object);
-      if ($cropperData && $filePath && AustralTools::isImage($filePath))
+      $cropArea = $cropperData ? $this->cropArea($cropperData) : null;
+      if ($cropArea && $filePath && AustralTools::isImage($filePath) && !Image::isAnimatedWebp($filePath))
       {
         $this->image->open($filePath);
-
-        $cropBoxData = AustralTools::valueByKey($cropperData, 'cropBoxData', []);
-        $canvasData = AustralTools::valueByKey($cropperData, 'cropCanvas', []);
-        $imageData = AustralTools::valueByKey($cropperData, 'imageData', []);
-
-        $imageNaturalWidth = (int) AustralTools::valueByKey($imageData, 'naturalWidth', 0);
-        $imageNaturalHeight = (int) AustralTools::valueByKey($imageData, 'naturalHeight', 0);
-
-        $imageWidth = (int) AustralTools::valueByKey($imageData, 'width', 0);
-        $coeffZoom = $imageWidth > 0 ? $imageNaturalWidth / $imageWidth : 0;
-
-        $cropBoxWidth = (int) AustralTools::valueByKey($cropBoxData, 'width', 0);
-        $cropBoxHeight = (int) AustralTools::valueByKey($cropBoxData, 'height', 0);
-
-        $cropBoxLeft = (int) AustralTools::valueByKey($cropBoxData, 'left', 0);
-        $cropBoxTop = (int) AustralTools::valueByKey($cropBoxData, 'top', 0);
-
-        $canvasLeft = (int) AustralTools::valueByKey($canvasData, 'left', 0);
-        $canvasTop = (int) AustralTools::valueByKey($canvasData, 'top', 0);
-
-        $positionX = $cropBoxLeft - $canvasLeft;
-        $positionY = $cropBoxTop - $canvasTop;
-
-        $positionFinalX = $positionX * $coeffZoom;
-        $positionFinalY = $positionY * $coeffZoom;
-
-        $cropBoxFinalWidth = $cropBoxWidth * $coeffZoom;
-        $cropBoxFinalHeight = $cropBoxHeight * $coeffZoom;
-
-        if ($cropBoxFinalWidth > $imageNaturalWidth)
-        {
-          $cropBoxFinalWidth = $imageNaturalWidth;
-        }
-
-        if ($cropBoxFinalHeight > $imageNaturalHeight)
-        {
-          $cropBoxFinalHeight = $imageNaturalHeight;
-        }
 
         $rotate = 0;
         $flip = null;
 
         $this->image->crop(
-          $imageNaturalWidth,
-          $imageNaturalHeight,
-          $positionFinalX,
-          $positionFinalY,
-          $cropBoxFinalWidth,
-          $cropBoxFinalHeight,
+          $cropArea['naturalWidth'],
+          $cropArea['naturalHeight'],
+          $cropArea['left'],
+          $cropArea['top'],
+          $cropArea['width'],
+          $cropArea['height'],
           $rotate,
           $flip
         );
@@ -146,5 +109,47 @@ class Cropper
     }
 
     return $this;
+  }
+
+  /**
+   * Area to crop in the pixels of the original image, from the measures of cropper.js in the pixels of the screen.
+   *
+   * The measures of cropper.js are decimal numbers: they are only rounded after the zoom, then kept inside the image.
+   *
+   * @param array<string, mixed> $cropperData
+   *
+   * @return array{naturalWidth: int, naturalHeight: int, left: int, top: int, width: int, height: int}|null null: nothing to crop
+   */
+  protected function cropArea(array $cropperData): ?array
+  {
+    $cropBoxData = AustralTools::valueByKey($cropperData, 'cropBoxData', []);
+    $canvasData = AustralTools::valueByKey($cropperData, 'cropCanvas', []);
+    $imageData = AustralTools::valueByKey($cropperData, 'imageData', []);
+
+    $naturalWidth = (int) AustralTools::valueByKey($imageData, 'naturalWidth', 0);
+    $naturalHeight = (int) AustralTools::valueByKey($imageData, 'naturalHeight', 0);
+    $imageWidth = (float) AustralTools::valueByKey($imageData, 'width', 0);
+    $cropBoxWidth = (float) AustralTools::valueByKey($cropBoxData, 'width', 0);
+    $cropBoxHeight = (float) AustralTools::valueByKey($cropBoxData, 'height', 0);
+    if ($naturalWidth <= 0 || $naturalHeight <= 0 || $imageWidth <= 0 || $cropBoxWidth <= 0 || $cropBoxHeight <= 0)
+    {
+      return null;
+    }
+
+    $coeffZoom = $naturalWidth / $imageWidth;
+    $positionX = (float) AustralTools::valueByKey($cropBoxData, 'left', 0) - (float) AustralTools::valueByKey($canvasData, 'left', 0);
+    $positionY = (float) AustralTools::valueByKey($cropBoxData, 'top', 0) - (float) AustralTools::valueByKey($canvasData, 'top', 0);
+
+    $left = (int) min(max(round($positionX * $coeffZoom), 0), $naturalWidth - 1);
+    $top = (int) min(max(round($positionY * $coeffZoom), 0), $naturalHeight - 1);
+
+    return [
+      'naturalWidth' => $naturalWidth,
+      'naturalHeight' => $naturalHeight,
+      'left' => $left,
+      'top' => $top,
+      'width' => (int) min(max(round($cropBoxWidth * $coeffZoom), 1), $naturalWidth - $left),
+      'height' => (int) min(max(round($cropBoxHeight * $coeffZoom), 1), $naturalHeight - $top),
+    ];
   }
 }

@@ -52,7 +52,7 @@ austral_entity_file:
 ```
 
 The configuration of the application is merged with the default values, then with the values declared by the
-bundles (the avatar of security-bundle, for example): a list (`mimeTypes`, `croppers`) replaces the list it
+bundles (the avatar of security-bundle, for example): a list (`mimeTypes`) replaces the list it
 overrides, and a value that is not set keeps the default one.
 
 ```yaml
@@ -318,9 +318,9 @@ A field with a `#[Path]` attribute is not moved.
 
 ### Templates
 
-For a private field, the Twig function `austral_entity_file.path` (and the filter `austral_entity_file_path`) returns
-`null`, and `file.path.absolute` of `austral_entity_file.parameters` is `null`. The URLs (`austral_entity_file.image_url`,
-`austral_entity_file.download_url`) point to the routes of the controller.
+For a private field, the Twig function and the filter `austral_entity_file_path` return
+`null`, and `file.path.absolute` of `austral_entity_file_parameters` is `null`. The URLs (`image()`,
+`download()`) point to the routes of the controller.
 
 ### Administration
 

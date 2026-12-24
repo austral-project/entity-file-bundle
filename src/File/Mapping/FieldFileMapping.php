@@ -13,7 +13,8 @@ declare(strict_types=1);
 
 namespace Austral\EntityFileBundle\File\Mapping;
 
-use Austral\Contracts\File\FileInterface;
+use Austral\Contracts\Entity\EntityInterface;
+use Austral\Contracts\Translate\TranslateMasterInterface;
 use Austral\EntityBundle\Mapping\FieldMapping;
 use Austral\EntityBundle\Mapping\FieldMappingInterface;
 use Austral\EntityFileBundle\Attribute as AustralFile;
@@ -84,15 +85,32 @@ final class FieldFileMapping extends FieldMapping implements FieldMappingInterfa
   }
 
   /**
-   * @param FileInterface<T> $object
-   * @param bool             $reel
-   * @param string|null      $default
+   * Whether the field belongs to the translation of the entity: a translated entity that does not have the property
+   * itself. Its accessors are not looked at, an entity can have getImage() to read its current translation.
+   *
+   * @return bool
+   */
+  public function isTranslated(): bool
+  {
+    $entityClass = $this->entityMapping?->entityClass;
+    $fieldname = $this->getFieldname();
+
+    return null !== $entityClass
+      && null !== $fieldname
+      && is_a($entityClass, TranslateMasterInterface::class, true)
+      && !property_exists($entityClass, $fieldname);
+  }
+
+  /**
+   * @param EntityInterface<T> $object
+   * @param bool               $reel
+   * @param string|null        $default
    *
    * @return string|null
    *
    * @throws \Exception
    */
-  protected function getEntityFileValue(FileInterface $object, bool $reel = true, ?string $default = null): ?string
+  protected function getEntityFileValue(EntityInterface $object, bool $reel = true, ?string $default = null): ?string
   {
     $valueKey = $reel ? $this->uploadParameters->keyname : ($this->uploadParameters->virtualNameField ?? $this->uploadParameters->keyname);
     $value = $valueKey ? $object->getValueByFieldname($valueKey) : null;
@@ -101,13 +119,13 @@ final class FieldFileMapping extends FieldMapping implements FieldMappingInterfa
   }
 
   /**
-   * @param FileInterface<T> $object
+   * @param EntityInterface<T> $object
    *
    * @return string|null
    *
    * @throws \Exception
    */
-  public function getObjectFilePath(FileInterface $object): ?string
+  public function getObjectFilePath(EntityInterface $object): ?string
   {
     $filePath = null;
     $pathDir = $this->getFilePathDir();
@@ -177,14 +195,14 @@ final class FieldFileMapping extends FieldMapping implements FieldMappingInterfa
   }
 
   /**
-   * @param FileInterface<T> $object
-   * @param bool             $reel
+   * @param EntityInterface<T> $object
+   * @param bool               $reel
    *
    * @return ?string
    *
    * @throws \Exception
    */
-  public function getFilename(FileInterface $object, bool $reel = false): ?string
+  public function getFilename(EntityInterface $object, bool $reel = false): ?string
   {
     if (!$reel)
     {
@@ -209,25 +227,25 @@ final class FieldFileMapping extends FieldMapping implements FieldMappingInterfa
   }
 
   /**
-   * @param FileInterface<T> $object
+   * @param EntityInterface<T> $object
    *
    * @return string|null
    *
    * @throws \Exception
    */
-  public function getFilenameWithoutExtension(FileInterface $object): ?string
+  public function getFilenameWithoutExtension(EntityInterface $object): ?string
   {
     return $this->getFilename($object) ? pathinfo($this->getFilename($object), PATHINFO_FILENAME) : null;
   }
 
   /**
-   * @param FileInterface<T> $object
+   * @param EntityInterface<T> $object
    *
    * @return string|null
    *
    * @throws \Exception
    */
-  public function getFilenameExtension(FileInterface $object): ?string
+  public function getFilenameExtension(EntityInterface $object): ?string
   {
     return $this->getEntityFileValue($object) ? pathinfo($this->getEntityFileValue($object), PATHINFO_EXTENSION) : null;
   }
@@ -243,13 +261,13 @@ final class FieldFileMapping extends FieldMapping implements FieldMappingInterfa
   }
 
   /**
-   * @param FileInterface<T> $object
+   * @param EntityInterface<T> $object
    *
    * @return array<string, mixed>
    *
    * @throws \Exception
    */
-  public function getCropperData(FileInterface $object): array
+  public function getCropperData(EntityInterface $object): array
   {
     $value = $object->getValueByFieldname('cropperData');
 
@@ -257,14 +275,14 @@ final class FieldFileMapping extends FieldMapping implements FieldMappingInterfa
   }
 
   /**
-   * @param FileInterface<T> $object
-   * @param string           $cropperKey
+   * @param EntityInterface<T> $object
+   * @param string             $cropperKey
    *
    * @return array<string, mixed>
    *
    * @throws \Exception
    */
-  public function getCropperDataByFieldname(FileInterface $object, string $cropperKey): array
+  public function getCropperDataByFieldname(EntityInterface $object, string $cropperKey): array
   {
     if ($this->getCropperByName($cropperKey) && $this->getFieldname())
     {
@@ -275,14 +293,14 @@ final class FieldFileMapping extends FieldMapping implements FieldMappingInterfa
   }
 
   /**
-   * @param FileInterface<T> $object
-   * @param string           $cropperKey
+   * @param EntityInterface<T> $object
+   * @param string             $cropperKey
    *
    * @return array<string, mixed>
    *
    * @throws \Exception
    */
-  public function getCropperDataValue(FileInterface $object, string $cropperKey): array
+  public function getCropperDataValue(EntityInterface $object, string $cropperKey): array
   {
     if ($cropper = $this->getCropperByName($cropperKey))
     {

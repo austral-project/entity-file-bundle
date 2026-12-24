@@ -119,14 +119,9 @@ class EntityMappingListener
             {
               $attributesEnabled[AustralFile\UploadParameters::class]->isRequired = $this->uploadsConfiguration->get("{$attributesEnabled[AustralFile\UploadParameters::class]->configName}.required", false);
             }
-            if (!$attributesEnabled[AustralFile\UploadParameters::class]->errorMaxSize)
-            {
-              $attributesEnabled[AustralFile\UploadParameters::class]->errorMaxSize = $this->uploadsConfiguration->get("{$attributesEnabled[AustralFile\UploadParameters::class]->configName}.errors.maxSize", 'file.errors.maxSize');
-            }
-            if (!$attributesEnabled[AustralFile\UploadParameters::class]->errorMimeTypes)
-            {
-              $attributesEnabled[AustralFile\UploadParameters::class]->errorMimeTypes = $this->uploadsConfiguration->get("{$attributesEnabled[AustralFile\UploadParameters::class]->configName}.errors.mimeTypes", 'file.errors.mimeTypes');
-            }
+            // the attribute has no argument for the messages: the rule, then the default messages
+            $attributesEnabled[AustralFile\UploadParameters::class]->errorMaxSize = $this->uploadsConfiguration->get("{$attributesEnabled[AustralFile\UploadParameters::class]->configName}.errors.maxSize") ?: 'file.errors.maxSize';
+            $attributesEnabled[AustralFile\UploadParameters::class]->errorMimeTypes = $this->uploadsConfiguration->get("{$attributesEnabled[AustralFile\UploadParameters::class]->configName}.errors.mimeTypes") ?: 'file.errors.mimeTypes';
           }
 
           // visibility: the attribute, then the rule of the configuration, public without them

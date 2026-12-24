@@ -169,15 +169,10 @@ class Configuration implements ConfigurationInterface
       ->isRequired()
       ->cannotBeEmpty()
       ->end();
-    $sizeChildren->scalarNode('min')->end();
 
     // mimeTypes
     $mimeTypes = $children->arrayNode('mimeTypes');
     $mimeTypes->scalarPrototype()->end();
-
-    // croppers
-    $croppers = $children->arrayNode('croppers');
-    $croppers->scalarPrototype()->end();
 
     // errors
     $errors = $children->arrayNode('errors');

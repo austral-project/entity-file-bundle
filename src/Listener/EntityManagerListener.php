@@ -19,7 +19,6 @@ use Austral\EntityBundle\Event\EntityManagerEvent;
 use Austral\EntityBundle\Mapping\Mapping;
 use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 use Austral\EntityFileBundle\File\Upload\FileUploader;
-use Austral\ToolsBundle\AustralTools;
 
 /**
  * Austral EntityManager Listener.
@@ -59,6 +58,9 @@ class EntityManagerListener
   }
 
   /**
+   * An entity copies the files of its own fields, a translation those of the translated fields: each translation of a
+   * duplicated entity is duplicated on its own (entity-translate-bundle), with its own event.
+   *
    * @param EntityManagerEvent<T> $entityManagerEvent
    * @param string                $type
    *
@@ -68,37 +70,30 @@ class EntityManagerListener
    */
   protected function copyFilenameOrFile(EntityManagerEvent $entityManagerEvent, string $type): void
   {
-    if (AustralTools::usedImplements(get_class($entityManagerEvent->getObject()), TranslateChildInterface::class))
+    if (!$sourceObject = $entityManagerEvent->getSourceObject())
     {
-      /** @var TranslateChildInterface<T> $object */
-      $object = $entityManagerEvent->getObject();
-      $objectMaster = $object->getMaster();
+      return;
     }
-    else
-    {
-      $objectMaster = $entityManagerEvent->getObject();
-    }
+    $object = $entityManagerEvent->getObject();
+    $isTranslation = $object instanceof TranslateChildInterface;
+    $objectMaster = $isTranslation ? $object->getMaster() : $object;
 
-    if (AustralTools::usedImplements(get_class($objectMaster), FileInterface::class))
+    if ($isTranslation || $objectMaster instanceof FileInterface)
     {
       /** @var FieldFileMapping<T> $fieldFileMapping */
       foreach ($this->mapping->getFieldsMappingByClass($objectMaster->getClassnameForMapping(), FieldFileMapping::class) as $fieldFileMapping)
       {
-        /** @var FileInterface<T>|null $sourceObject */
-        $sourceObject = $entityManagerEvent->getSourceObject();
-
-        /** @var FileInterface<T> $destinationObject */
-        $destinationObject = $entityManagerEvent->getObject();
-        if ($sourceObject)
+        if ($isTranslation !== $fieldFileMapping->isTranslated())
         {
-          if ('file' === $type)
-          {
-            $this->fileUploader->copyFile($fieldFileMapping, $sourceObject, $destinationObject);
-          }
-          elseif ('filename' === $type)
-          {
-            $this->fileUploader->copyFilename($fieldFileMapping, $sourceObject, $destinationObject);
-          }
+          continue;
+        }
+        if ('file' === $type)
+        {
+          $this->fileUploader->copyFile($fieldFileMapping, $sourceObject, $object);
+        }
+        elseif ('filename' === $type)
+        {
+          $this->fileUploader->copyFilename($fieldFileMapping, $sourceObject, $object);
         }
       }
     }

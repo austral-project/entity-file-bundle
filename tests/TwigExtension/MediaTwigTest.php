@@ -22,11 +22,15 @@ use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 use Austral\EntityFileBundle\Tests\Fixtures\DocumentEntity;
 use Austral\EntityFileBundle\TwigExtension\MediaTwig;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
+use Twig\Environment;
+use Twig\Loader\ArrayLoader;
 
 /**
  * The templates never get the disk path of a private file; the informations computed from it stay available.
+ * Every function can be called in a template.
  *
  * @author Matthieu Beurel <matthieu@austral.dev>
  */
@@ -101,6 +105,46 @@ final class MediaTwigTest extends TestCase
     self::assertSame(0, $twig->fileSize($object, 'document'));
   }
 
+  /**
+   * Template and its result with a picture of 40 x 20 pixels ("{root}": temporary folder of the test).
+   *
+   * @return iterable<string, array{string, string}>
+   */
+  public static function templates(): iterable
+  {
+    yield 'download' => ["{{ download(object, 'document') }}", '/download/photo.png'];
+    yield 'image' => ["{{ image(object, 'document', 'original', 'o', 30, 10) }}", '/image/original/o/30x10'];
+    yield 'exist' => ["{{ austral_entity_file_exist(object, 'document') ? 'yes' : 'no' }}", 'yes'];
+    yield 'size' => ["{{ austral_entity_file_size(object, 'document') > 0 ? 'yes' : 'no' }}", 'yes'];
+    yield 'mime_type' => ["{{ austral_entity_file_mime_type(object, 'document') }}", 'image/png'];
+    yield 'is_image' => ["{{ austral_entity_file_is_image(object, 'document') ? 'yes' : 'no' }}", 'yes'];
+    yield 'image_size' => ["{{ austral_entity_file_image_size(object, 'document').width }}", '40'];
+    yield 'path' => ["{{ austral_entity_file_path(object, 'document') }}", '{root}/uploads/document_entity/document/photo.png'];
+    yield 'image_ratio' => ["{{ austral_entity_file_image_ratio(object, 'document') }}", '2'];
+    yield 'parameters' => ["{{ austral_entity_file_parameters(object, 'document').infos.imageSize }}", '40 x 20'];
+  }
+
+  /**
+   * @param string $template
+   * @param string $expected
+   *
+   * @return void
+   */
+  #[DataProvider('templates')]
+  public function testTheFunctionsAreCalledInATemplate(string $template, string $expected): void
+  {
+    imagepng(imagecreatetruecolor(40, 20), "{$this->root}/uploads/document_entity/document/photo.png");
+    $object = $this->object();
+    $object->setDocument('photo.png');
+    $generator = $this->createStub(Generator::class);
+    $generator->method('download')->willReturn('/download/photo.png');
+    $generator->method('image')->willReturnCallback(static fn (object $object, string $fieldname, ?string $type, ?string $mode, ?int $width, ?int $height): string => "/image/{$type}/{$mode}/{$width}x{$height}");
+    $twig = new Environment(new ArrayLoader(['template' => $template]), ['strict_variables' => true]);
+    $twig->addExtension($this->mediaTwig(UploadParameters::VISIBILITY_PUBLIC, $generator));
+
+    self::assertSame(str_replace('{root}', $this->root, $expected), $twig->render('template', ['object' => $object]));
+  }
+
   private function filePath(): string
   {
     return "{$this->root}/uploads/document_entity/document/".self::VALUE;
@@ -116,9 +160,12 @@ final class MediaTwigTest extends TestCase
   }
 
   /**
+   * @param string                 $visibility
+   * @param Generator<object>|null $generator
+   *
    * @return MediaTwig<object>
    */
-  private function mediaTwig(string $visibility): MediaTwig
+  private function mediaTwig(string $visibility, ?Generator $generator = null): MediaTwig
   {
     $uploadParameters = new UploadParameters('default_file', visibility: $visibility);
     $uploadParameters->keyname = 'document';
@@ -130,6 +177,6 @@ final class MediaTwigTest extends TestCase
     $mapping = $this->createStub(Mapping::class);
     $mapping->method('getFieldsMappingByFieldname')->willReturn($fieldFileMapping);
 
-    return new MediaTwig($this->createStub(Generator::class), $mapping);
+    return new MediaTwig($generator ?? $this->createStub(Generator::class), $mapping);
   }
 }

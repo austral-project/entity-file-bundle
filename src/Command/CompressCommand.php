@@ -20,7 +20,6 @@ use Austral\ToolsBundle\AustralTools;
 use Austral\ToolsBundle\Command\Base\Command;
 use Doctrine\ORM\NonUniqueResultException;
 use Symfony\Component\Console\Input\InputInterface;
-use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
@@ -45,17 +44,12 @@ class CompressCommand extends Command
   protected function configure(): void
   {
     $this
-      ->setDefinition([
-        new InputOption('--force', '-f', InputOption::VALUE_NONE, 'Force compress files'),
-      ])
       ->setDescription($this->titleCommande)
       ->setHelp(
         <<<'EOF'
           The <info>%command.name%</info> command to compress picture file upload
 
             <info>php %command.full_name%</info>
-            <info>php %command.full_name% --force</info>
-            <info>php %command.full_name% -f</info>
           EOF
       )
     ;

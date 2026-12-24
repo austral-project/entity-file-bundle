@@ -71,7 +71,7 @@ class Generator
     {
       $urlParameters = [
         'entityKey' => $fieldFileMapping->getSlugger(),
-        'id' => $object->getObjectIdToFile(),
+        'id' => ObjectIdentifier::build($fieldFileMapping, $object),
         'fieldname' => $fieldname,
         'value' => $fieldFileMapping->getFilenameWithoutExtension($object),
         'extension' => $fieldFileMapping->getFilenameExtension($object),
@@ -135,7 +135,7 @@ class Generator
     {
       $urlParameters = [
         'entityKey' => $fieldFileMapping->getSlugger(),
-        'id' => $object->getObjectIdToFile(),
+        'id' => ObjectIdentifier::build($fieldFileMapping, $object),
         'fieldname' => $fieldname,
         'type' => $type,
         'mode' => $mode,
@@ -145,7 +145,14 @@ class Generator
         'extension' => array_key_exists('webp', $params) ? 'webp' : $fieldFileMapping->getFilenameExtension($object),
       ];
 
-      if ($this->router->getRouteCollection()->get(AustralTools::valueByKey($params, 'urlPath', 'austral_entity_file_thumbnail'))?->getRequirement('_locale'))
+      $route = $this->router->getRouteCollection()->get(AustralTools::valueByKey($params, 'urlPath', 'austral_entity_file_thumbnail'));
+      // a route of the project can use "v" in its own path
+      if (!$route || !\in_array('v', $route->compile()->getVariables(), true))
+      {
+        $urlParameters['v'] = $this->imageVersion($fieldFileMapping, $object);
+      }
+
+      if ($route?->getRequirement('_locale'))
       {
         if ($object instanceof TranslateMasterInterface)
         {
@@ -165,6 +172,29 @@ class Generator
     }
 
     return null;
+  }
+
+  /**
+   * Version of an image for the cache of the browsers: changes when the file is replaced or cropped again.
+   *
+   * It does not depend on the type (original or cropper): the type can be replaced in an address already generated.
+   *
+   * @param FieldFileMapping<T> $fieldFileMapping
+   * @param FileInterface<T>    $object
+   *
+   * @return string
+   *
+   * @throws \Exception
+   */
+  protected function imageVersion(FieldFileMapping $fieldFileMapping, FileInterface $object): string
+  {
+    $version = (string) $fieldFileMapping->getObjectValue($object);
+    if ($fieldFileMapping->croppers)
+    {
+      $version .= json_encode($fieldFileMapping->getCropperData($object)[$fieldFileMapping->getFieldname()] ?? []);
+    }
+
+    return hash('xxh32', $version);
   }
 
   /**
