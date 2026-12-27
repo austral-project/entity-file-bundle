@@ -113,7 +113,8 @@ class ImageRender
    *
    * @throws \InvalidArgumentException when a value of the URL is not a single path segment, when the width or the
    *                                   height is not between 1 and MAX_DIMENSION, when the field, the entity or the
-   *                                   file is not found, or when a path leaves the storage of the field
+   *                                   file is not found, when a path leaves the storage of the field, or when the
+   *                                   picture is above max_pixels (TooManyPixelsException) or is not a picture
    * @throws \Exception
    */
   public function initRender(string $entityKey, string $id, string $fieldname, string $type = 'original', string $mode = 'resize', ?int $width = null, ?int $height = null, ?string $value = null, ?string $extension = null, bool $force = false, ?FileInterface $object = null): string
@@ -278,6 +279,8 @@ class ImageRender
     }
     else
     {
+      // the compression command decodes the picture too
+      $this->imageLib->checkPixels($reelFilePath);
       $this->filesystem->copy($reelFilePath, $imageThumbnailPathSave);
       $this->compression->compress($imageThumbnailPathSave, ['webp']);
       $imageThumbnailPath = $reelFilePath;

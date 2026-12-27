@@ -25,6 +25,28 @@ file:
     mimeTypesJs:                    "Error file format"
     dimensionMinJs:                 "Error dimension is too min"
     dimensionMaxJs:                 "Error dimension is too max"
+  import:
+    errors:
+      invalidUrl:                   "The address is not valid: give the full HTTPS address of the picture."
+      httpsOnly:                    "Only HTTPS addresses can be imported."
+      credentials:                  "The address must not contain a user name or a password."
+      blocked:                      "This address is refused or cannot be found: it does not exist, or it leads to a private, local or reserved network."
+      tooManyRedirects:             "The address redirects too many times (maximum %max%)."
+      unreachable:                  "The address cannot be reached."
+      httpStatus:                   "The address answered with the HTTP status %status%."
+      tooLarge:                     "The file is too large: the maximum size is %limit%."
+      empty:                        "The file is empty."
+      svg:                          "SVG files cannot be imported."
+      mimeType:                     "The format of this file (%mimeType%) is not accepted. Accepted formats: %accepted%."
+      altRequired:                  "The alternative text of the picture of the field \"%field%\" is required."
+      unknownField:                 "The field \"%field%\" is not a file field of this entity."
+      noAcceptedType:               "The field \"%field%\" accepts none of the formats that can be imported (%accepted%)."
+      port:                         "Only the standard HTTPS port (443) can be used."
+      timeout:                      "The download took too long (more than %seconds% seconds)."
+      noTranslation:                "The entity has no translation in its current language: choose an existing language, or add the translation before the import."
+      altInvalid:                   "The alternative text of the picture of the field \"%field%\" must be a text of at most %max% characters."
+      tooManyPixels:                "The picture is too large (%width% x %height% pixels): the maximum is %maxPixels% pixels."
+      invalidImage:                 "The picture cannot be read or processed."
 
 button:
   edit:

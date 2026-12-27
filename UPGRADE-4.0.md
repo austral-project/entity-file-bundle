@@ -219,6 +219,20 @@ when they are asked.
 
 The URL of an image ends with a parameter `v` (`….jpg?v=2f15a9ba`): adapt a test or a script that compares the exact URL.
 
+### Pictures of huge dimensions (`max_pixels`)
+
+A picture above `austral_entity_file.max_pixels` (40 million pixels by default, width x height read from the header of
+the file) is no longer decoded, because GD does not respect `memory_limit`: an upload is refused (error on the field of
+an Austral form, `TooManyPixelsException` from `FileUploader::uploadFile()`), and no thumbnail or cropping is generated
+for such a picture already stored (its thumbnail answers 404). Raise the limit if the project needs larger pictures and
+the server has the memory for them (about 5 bytes by pixel):
+
+```yaml
+# config/packages/austral_entity_file.yaml
+austral_entity_file:
+    max_pixels: 60000000
+```
+
 ### Files of the translated entities
 
 When a file field belongs to the translation of an entity, its URLs and its thumbnails have the language: `42@fr` instead

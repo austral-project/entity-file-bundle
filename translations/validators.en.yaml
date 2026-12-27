@@ -7,3 +7,4 @@ file:
     maxSize:                        "The file is too large ({{ size }} {{ suffix }}). Allowed maximum size is {{ limit }} {{ suffix }}."
     mimeTypes:                      "The format of this file is not accepted."
     required:                       "This file is required."
+    tooManyPixels:                  "The picture is too large ({{ width }} x {{ height }} pixels). The maximum is {{ max_pixels }} pixels."

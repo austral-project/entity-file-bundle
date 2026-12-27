@@ -14,6 +14,8 @@ declare(strict_types=1);
 namespace Austral\EntityFileBundle\DependencyInjection;
 
 use Austral\EntityFileBundle\Attribute\UploadParameters;
+use Austral\EntityFileBundle\File\Image\Image;
+use Austral\ToolsBundle\AustralTools;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
@@ -27,6 +29,16 @@ use Symfony\Component\Config\Definition\ConfigurationInterface;
  */
 class Configuration implements ConfigurationInterface
 {
+  /**
+   * Highest maximum size of an imported file, in bytes (50M).
+   */
+  public const int REMOTE_IMPORT_MAX_SIZE_LIMIT = 50 * 1024 * 1024;
+
+  /**
+   * Highest timeout of the download of an imported file, in seconds.
+   */
+  public const float REMOTE_IMPORT_TIMEOUT_LIMIT = 60.0;
+
   /**
    * {@inheritdoc}
    */
@@ -58,7 +70,50 @@ class Configuration implements ConfigurationInterface
     $private = $children->arrayNode('private')->addDefaultsIfNotSet();
     $this->buildPrivateNode($private);
 
+    // pictures above this number of pixels are never decoded (upload, import, thumbnails, croppings)
+    $children->integerNode('max_pixels')
+      ->info('Maximum number of pixels (width x height, read from the header) of a picture that is decoded: above, an upload or an import is refused and no thumbnail is generated. GD does not respect memory_limit.')
+      ->defaultValue(Image::DEFAULT_MAX_PIXELS)
+      ->min(1)
+      ->end();
+
+    // import of a remote file (RemoteFileImporter)
+    $remoteImport = $children->arrayNode('remote_import')->addDefaultsIfNotSet();
+    $this->buildRemoteImportNode($remoteImport);
+
     return $treeBuilder;
+  }
+
+  /**
+   * Import of a picture from a public HTTPS address (RemoteFileImporter).
+   *
+   * @param ArrayNodeDefinition $node
+   *
+   * @return ArrayNodeDefinition
+   */
+  protected function buildRemoteImportNode(ArrayNodeDefinition $node): ArrayNodeDefinition
+  {
+    $children = $node->children();
+    $children->scalarNode('max_size')
+      ->info('Maximum size of an imported file ("10M", "512k" or bytes, at most 50M); the sizeMax of the field can lower it.')
+      ->defaultValue('10M')
+      ->validate()
+        ->ifTrue(static function (mixed $value): bool {
+          $bytes = \is_int($value) ? $value : (\is_string($value) ? AustralTools::unHumanizeSize($value) : 0);
+
+          return $bytes <= 0 || $bytes > self::REMOTE_IMPORT_MAX_SIZE_LIMIT;
+        })
+        ->thenInvalid('The max_size of remote_import must be a size between 1 byte and 50M ("10M", "512k" or bytes), %s given.')
+      ->end()
+      ->end();
+    $children->floatNode('timeout')
+      ->info('Timeout of the download in seconds (at most 60): idle timeout of each request, and the whole download, redirections included, is bounded to 3 times this value.')
+      ->defaultValue(10.0)
+      ->min(0.1)
+      ->max(self::REMOTE_IMPORT_TIMEOUT_LIMIT)
+      ->end();
+
+    return $node;
   }
 
   /**

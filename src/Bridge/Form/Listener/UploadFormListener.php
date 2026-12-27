@@ -45,7 +45,7 @@ use Symfony\Component\Validator\Constraints\NotNull;
  *    (UploadParameters::$virtualNameField) and of the alternative text of a picture (UploadParameters::$altField);
  *  - field.build: an upload field is never required by the form (the required file is checked on submit),
  *    and receives Length and SvgSecurity; File and Image are added by UploadField itself, from its options;
- *  - submit: the required files are checked;
+ *  - submit: the required files are checked, and the dimensions of the sent pictures (max_pixels, header only);
  *  - save_before: the files are uploaded, cropped or deleted.
  * form-bundle dispatches the events for each entry of the collections: every object is handled with its form.
  *
@@ -139,6 +139,7 @@ final class UploadFormListener
     if ($object instanceof FileInterface)
     {
       $this->fileUploader->validateRequiredFiles($event->getForm(), $object);
+      $this->fileUploader->validateImageSizes($event->getForm(), $object);
     }
   }
 

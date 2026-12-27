@@ -21,6 +21,8 @@ use Austral\EntityFileBundle\Command\VisibilityCommand;
 use Austral\EntityFileBundle\Controller\FileController;
 use Austral\EntityFileBundle\DependencyInjection\AustralEntityFileExtension;
 use Austral\EntityFileBundle\File\Download\FileDownloader;
+use Austral\EntityFileBundle\File\Image\Image;
+use Austral\EntityFileBundle\File\Import\RemoteFileImporter;
 use Austral\EntityFileBundle\File\Upload\FileUploader;
 use Austral\EntityFileBundle\Listener\DoctrineListener;
 use Austral\EntityFileBundle\Security\PrivateFileVoter;
@@ -66,6 +68,7 @@ final class ContainerTest extends TestCase
     'austral.entity_file.image.render',
     'austral.entity_file.image_size.config',
     'austral.entity_file.link.generator',
+    'austral.entity_file.remote_file_importer',
     'austral.entity_file.uploader',
     'austral.entity_file.uploads.config',
   ];
@@ -281,6 +284,48 @@ final class ContainerTest extends TestCase
 
     self::assertSame([['method' => 'reset']], $definition->getTag('kernel.reset'));
     self::assertContains(ResetInterface::class, (array) class_implements(FileDownloader::class));
+  }
+
+  /**
+   * The importer receives the uploader, the configuration and the optional logger, no HTTP client of the application
+   * (it creates its own one), and forgets its DNS resolutions between two requests of a worker.
+   */
+  public function testTheRemoteFileImporterReceivesItsConfiguration(): void
+  {
+    $definition = self::loadExtension(withBridges: false)->getDefinition(RemoteFileImporter::class);
+
+    self::assertSame('%austral_entity_file.remote_import.max_size%', $definition->getArgument('$maxSize'));
+    self::assertSame('%austral_entity_file.remote_import.timeout%', $definition->getArgument('$timeout'));
+    self::assertSame('austral.entity_file.uploader', (string) $definition->getArgument('$fileUploader'));
+    self::assertArrayNotHasKey('$httpClient', $definition->getArguments());
+    self::assertArrayNotHasKey('$proxy', $definition->getArguments());
+    $logger = $definition->getArgument('$logger');
+    self::assertInstanceOf(Reference::class, $logger);
+    self::assertSame('logger', (string) $logger);
+    self::assertSame(ContainerInterface::IGNORE_ON_INVALID_REFERENCE, $logger->getInvalidBehavior());
+    self::assertSame([['method' => 'reset']], $definition->getTag('kernel.reset'));
+    self::assertContains(ResetInterface::class, (array) class_implements(RemoteFileImporter::class));
+
+    $importer = $this->compiledContainer(publicServices: false, withBridges: false)->get('austral.entity_file.remote_file_importer');
+    self::assertInstanceOf(RemoteFileImporter::class, $importer);
+    self::assertSame(10 * 1024 * 1024, self::propertyValue($importer, 'maxSize'));
+    self::assertSame(10.0, self::propertyValue($importer, 'timeout'));
+    self::assertNull(self::propertyValue($importer, 'httpClient'));
+    self::assertNull(self::propertyValue($importer, 'client'), 'No HTTP client is created before the first import.');
+  }
+
+  /**
+   * Every picture decoded by the bundle (upload, import, thumbnails, croppings) goes through Image, which refuses a
+   * picture above max_pixels.
+   */
+  public function testTheImageReceivesTheMaximumNumberOfPixels(): void
+  {
+    $definition = self::loadExtension(withBridges: false)->getDefinition(Image::class);
+    self::assertSame('%austral_entity_file.max_pixels%', $definition->getArgument('$maxPixels'));
+
+    $image = $this->compiledContainer(publicServices: false, withBridges: false)->get('austral.entity_file.image');
+    self::assertInstanceOf(Image::class, $image);
+    self::assertSame(Image::DEFAULT_MAX_PIXELS, self::propertyValue($image, 'maxPixels'));
   }
 
   public function testThePrivateParameters(): void

@@ -109,10 +109,27 @@ services:
     alias:    Austral\EntityFileBundle\File\Download\FileDownloader
     public:   true
 
+  # Import of a picture from a public HTTPS address: dedicated HTTP client (not the one of the application),
+  # decorated by NoPrivateNetworkHttpClient in the service
+  Austral\EntityFileBundle\File\Import\RemoteFileImporter:
+    arguments:
+      $mapping:               '@austral.entity.mapping'
+      $fileUploader:          '@austral.entity_file.uploader'
+      $maxSize:               '%austral_entity_file.remote_import.max_size%'
+      $timeout:               '%austral_entity_file.remote_import.timeout%'
+      $logger:                '@?logger'
+    tags:
+      - { name: kernel.reset, method: reset }
+
+  austral.entity_file.remote_file_importer:
+    alias:    Austral\EntityFileBundle\File\Import\RemoteFileImporter
+    public:   true
+
   Austral\EntityFileBundle\File\Image\Image:
     arguments:
       $imagineLib:    '\Imagine\Gd\Imagine'
       $compression:   '@austral.entity_file.compression'
+      $maxPixels:     '%austral_entity_file.max_pixels%'
 
   austral.entity_file.image:
     alias:    Austral\EntityFileBundle\File\Image\Image

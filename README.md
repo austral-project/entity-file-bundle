@@ -49,7 +49,17 @@ austral_entity_file:
         default_image:
             size:       { max: '5M' }
             mimeTypes:  [ 'image/jpeg', 'image/png', 'image/webp' ]
+    max_pixels:     40000000        # pictures above it (width x height, from the header) are never decoded
+    remote_import:                  # import of a picture from an HTTPS address (RemoteFileImporter)
+        max_size:   '10M'           # at most 50M; the sizeMax of the field can lower it
+        timeout:    10              # seconds, at most 60; the whole download is bounded to 3 times it
 ```
+
+`max_pixels` protects the server from the pictures of huge dimensions in a small file ("pixel flood"): GD does not
+respect `memory_limit`. The dimensions are read from the header of the file, without decoding it. Above the limit, an
+upload of an Austral form shows the error `file.errors.tooManyPixels` (domain `validators`) on the field,
+`FileUploader::uploadFile()` throws a `TooManyPixelsException` before moving the file, an import is refused, and
+`Image::open()` (thumbnails, croppings) refuses the picture: its thumbnail answers 404.
 
 The configuration of the application is merged with the default values, then with the values declared by the
 bundles (the avatar of security-bundle, for example): a list (`mimeTypes`) replaces the list it
@@ -97,6 +107,68 @@ input already declared by the Admin class (same field name) is kept as it is, an
 added by the Admin class, in any node of the layout, receives the inputs it does not have. The modal is added for a
 required file too when it has one of these inputs. With design-bundle, these inputs are shown in the modal of the
 upload field, under the informations of the file.
+
+## Import of a picture from an address
+
+`RemoteFileImporter` (public alias `austral.entity_file.remote_file_importer`) downloads a picture from a public HTTPS
+address and stores it in a file field, by the same path as a file sent by the administration (`FileUploader::uploadFile()`:
+cleaned name, folder of the field, processing of the picture, deletion of the former file and of its thumbnails). It is meant for
+commands, migrations and AI tools. The entity is not saved: persist and flush it yourself.
+
+```php
+use Austral\EntityFileBundle\Exception\RemoteFileImportException;
+use Austral\EntityFileBundle\File\Import\RemoteFileImporter;
+
+public function __construct(
+  private RemoteFileImporter $remoteFileImporter,
+  private EntityManagerInterface $entityManager,
+  private TranslatorInterface $translator,
+) {
+}
+
+public function importImage(Page $page, string $url, string $alt): ?string
+{
+  try
+  {
+    // the alternative text is required when the field declares an altField, and written in it
+    $this->remoteFileImporter->import($page, 'image', $url, $alt);
+    $this->entityManager->flush();
+
+    return null;
+  }
+  catch (RemoteFileImportException $exception)
+  {
+    return $exception->trans($this->translator);   // key of the domain "austral" and its parameters
+  }
+}
+```
+
+What is refused, with a `RemoteFileImportException` whose key (`file.import.errors.*`, domain `austral`, translated in
+en and fr) can be shown to the user or to an AI client, never an internal detail (resolved address, trace):
+
+- an address that is not HTTPS on the port 443, or that holds a user name or a password;
+- a name that cannot be resolved, or a private, local or reserved network (loopback, RFC 1918, link-local and cloud
+  metadata, IPv6 local…), checked after the DNS resolution by Symfony's `NoPrivateNetworkHttpClient`, on the first
+  address and on every redirection; at most 3 redirections, each one in HTTPS on the port 443;
+- a download longer than 3 times `remote_import.timeout` (one deadline for the whole download, redirections included;
+  the DNS resolution made by `NoPrivateNetworkHttpClient` before each request is not part of it, it cannot be bounded);
+- a file larger than `remote_import.max_size` (default `10M`) or than the `sizeMax` of the field: refused as soon as the
+  announced size (`Content-Length`) is too large, and the download is stopped as soon as it goes above;
+- a type that is not JPEG, PNG, WebP or GIF, read from the content (never from the extension or the
+  `Content-Type`), or that is not in the `mimeTypes` of the field when it declares some; SVG is always refused;
+- a picture above `max_pixels` (dimensions read from the header, never decoded), or that cannot be read or processed:
+  no file is left in the folder of the field;
+- a field that declares an `altField` without alternative text, or with a text longer than 255 characters (control
+  characters and format characters such as bidirectional controls and zero width spaces are removed, spaces collapsed), a field that is not a file field;
+- a translated field when the entity has no translation in its current language (checked before the download).
+
+The download uses its own HTTP client, never the `http_client` of the application, with a short timeout
+(`remote_import.timeout`, default 10 seconds: idle timeout of each request, and the whole download is bounded to 3
+times it). The temporary file is always deleted. A refusal is logged (`notice`, with its key and the host, never the
+path or the query of the address) when a `logger` service exists.
+
+The import always connects directly to the address, never through a proxy (`HTTPS_PROXY` and the other proxy variables
+of the environment are ignored): a proxy would resolve the names itself and bypass the check of the private networks.
 
 ## Private files
 

@@ -19,6 +19,7 @@ use Austral\Contracts\Translate\TranslateChildInterface;
 use Austral\Contracts\Translate\TranslateMasterInterface;
 use Austral\EntityBundle\Mapping\Mapping;
 use Austral\EntityFileBundle\Configuration\CropperConfiguration;
+use Austral\EntityFileBundle\Exception\TooManyPixelsException;
 use Austral\EntityFileBundle\File\Cropper\Cropper;
 use Austral\EntityFileBundle\File\Image\Image;
 use Austral\EntityFileBundle\File\Link\ObjectIdentifier;
@@ -125,6 +126,43 @@ class FileUploader
     }
 
     return $requiredFileSuccess;
+  }
+
+  /**
+   * Adds an error, already translated (file.errors.tooManyPixels, domain validators), to each field whose sent picture
+   * is above the maximum number of pixels (austral_entity_file.max_pixels): read from the header, never decoded.
+   *
+   * @param FormInterface<mixed> $form
+   * @param FileInterface<T>     $object
+   *
+   * @return bool
+   *
+   * @throws \Exception
+   */
+  public function validateImageSizes(FormInterface $form, FileInterface $object): bool
+  {
+    $success = true;
+    foreach ($object->getUploadFiles() as $fieldname => $uploadedFile)
+    {
+      if (!$uploadedFile instanceof UploadedFile || !\is_string($fieldname) || !$form->has($fieldname))
+      {
+        continue;
+      }
+      try
+      {
+        $this->image->checkPixels($uploadedFile->getPathname());
+      }
+      catch (TooManyPixelsException $exception)
+      {
+        $success = false;
+        $parameters = ['{{ width }}' => (string) $exception->getWidth(), '{{ height }}' => (string) $exception->getHeight(), '{{ max_pixels }}' => (string) $exception->getMaxPixels()];
+        $message = $this->translator?->trans('file.errors.tooManyPixels', $parameters, 'validators')
+          ?? strtr('The picture is too large ({{ width }} x {{ height }} pixels). The maximum is {{ max_pixels }} pixels.', $parameters);
+        $form->get($fieldname)->addError(new FormError($message));
+      }
+    }
+
+    return $success;
   }
 
   /**
@@ -259,12 +297,14 @@ class FileUploader
    *
    * @return $this
    *
-   * @throws \LogicException when the field is translated and the entity has translations, but none in its current language
-   * @throws \Exception
+   * @throws \LogicException        when the field is translated and the entity has translations, but none in its current language
+   * @throws TooManyPixelsException when the picture is above the maximum number of pixels (the file is not moved)
+   * @throws \Exception             when the picture cannot be processed (the moved file is deleted)
    */
   public function uploadFile(FieldFileMapping $fieldFileMapping, FileInterface $object, UploadedFile $uploadedFile): self
   {
     $this->checkCurrentTranslation($fieldFileMapping, $object);
+    $this->image->checkPixels($uploadedFile->getPathname());
     $uploadsPath = AustralTools::join(
       $fieldFileMapping->path->upload,
       $fieldFileMapping->getFieldname()
@@ -278,9 +318,19 @@ class FileUploader
     );
     $object->setUploadFileByFieldname($fieldFileMapping->getFieldname(), null);
     $filePath = AustralTools::join($uploadsPath, $filename);
-    if (AustralTools::isImage($filename) && 'svg' != AustralTools::extension($filePath) && !Image::isAnimatedWebp($filePath))
+    try
     {
-      $this->image->open($filePath)->autoRotate()->save($filePath, ['webp']);
+      if (AustralTools::isImage($filename) && 'svg' != AustralTools::extension($filePath) && !Image::isAnimatedWebp($filePath))
+      {
+        $this->image->open($filePath)->autoRotate()->save($filePath, ['webp']);
+      }
+    }
+    catch (\Throwable $exception)
+    {
+      // no file without owner in the folder of the field
+      $this->filesystem->remove([$filePath, AustralTools::join($uploadsPath, pathinfo($filename, PATHINFO_FILENAME).'.webp')]);
+
+      throw $exception;
     }
     $this->deleteFileByFieldname($fieldFileMapping, $object, $uploadsPath)->deleteThumbnails($fieldFileMapping, $object);
     $fieldFileMapping->setObjectValue($object, null, $filename);
@@ -290,7 +340,8 @@ class FileUploader
 
   /**
    * Refuses to write a translated field in a language without translation: the name of the file would be lost. An
-   * entity without any translation is accepted, its first one is created by the write.
+   * entity without any translation is accepted, its first one is created by the write. Public so that a caller can
+   * check it before preparing the file (RemoteFileImporter, before the download).
    *
    * @param FieldFileMapping<T> $fieldFileMapping
    * @param EntityInterface<T>  $object
@@ -299,7 +350,7 @@ class FileUploader
    *
    * @throws \LogicException when the entity has translations, but none in its current language
    */
-  protected function checkCurrentTranslation(FieldFileMapping $fieldFileMapping, EntityInterface $object): void
+  public function checkCurrentTranslation(FieldFileMapping $fieldFileMapping, EntityInterface $object): void
   {
     if (!$object instanceof TranslateMasterInterface || !$fieldFileMapping->isTranslated())
     {

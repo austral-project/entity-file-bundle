@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Austral\EntityFileBundle\File\Image;
 
+use Austral\EntityFileBundle\Exception\TooManyPixelsException;
 use Austral\EntityFileBundle\File\Compression\Compression;
 use Austral\ToolsBundle\AustralTools;
 use Imagine\Image\Box;
@@ -32,6 +33,11 @@ use Symfony\Component\Filesystem\Filesystem;
  */
 class Image
 {
+  /**
+   * Default maximum number of pixels of a picture that can be decoded (austral_entity_file.max_pixels).
+   */
+  public const int DEFAULT_MAX_PIXELS = 40_000_000;
+
   /**
    * @var string|null
    */
@@ -57,8 +63,9 @@ class Image
    *
    * @param string      $imagineLib
    * @param Compression $compression
+   * @param int         $maxPixels   Maximum number of pixels of a picture that can be decoded
    */
-  public function __construct(string $imagineLib, protected Compression $compression)
+  public function __construct(string $imagineLib, protected Compression $compression, protected int $maxPixels = self::DEFAULT_MAX_PIXELS)
   {
     $this->imagine = new $imagineLib();
     $this->fileSystem = new Filesystem();
@@ -69,6 +76,8 @@ class Image
    *
    * @return $this
    *
+   * @throws \InvalidArgumentException when the file is not a picture (its message holds the name of the file, no path)
+   * @throws TooManyPixelsException    when the picture is above the maximum number of pixels (not decoded)
    * @throws \Exception
    */
   public function open(string $reelImagePath): Image
@@ -76,11 +85,37 @@ class Image
     $this->reelImagePath = $reelImagePath;
     if (!$this->isImage($this->reelImagePath))
     {
-      throw new \Exception("The file is not image {$this->reelImagePath}");
+      throw new \InvalidArgumentException(\sprintf('The file "%s" is not a picture.', basename($reelImagePath)));
     }
+    $this->checkPixels($reelImagePath);
     $this->image = $this->imagine->open($reelImagePath);
 
     return $this;
+  }
+
+  /**
+   * Reads the dimensions from the header of the file, without decoding it, and refuses a picture above the maximum
+   * number of pixels: GD does not respect memory_limit, a small file of huge dimensions would exhaust the memory.
+   *
+   * @param string $path
+   *
+   * @return array{int, int}|null Width and height, null when the header cannot be read (SVG, not a picture…)
+   *
+   * @throws TooManyPixelsException when the picture is above the maximum number of pixels
+   */
+  public function checkPixels(string $path): ?array
+  {
+    $size = is_file($path) ? @getimagesize($path) : false;
+    if (!\is_array($size) || $size[0] <= 0 || $size[1] <= 0)
+    {
+      return null;
+    }
+    if ($size[0] * $size[1] > $this->maxPixels)
+    {
+      throw new TooManyPixelsException($size[0], $size[1], $this->maxPixels);
+    }
+
+    return [$size[0], $size[1]];
   }
 
   /**
@@ -95,6 +130,15 @@ class Image
     {
       if ($this->isImage($reelImagePath))
       {
+        try
+        {
+          $this->checkPixels($reelImagePath);
+        }
+        catch (TooManyPixelsException $exception)
+        {
+          // dimensions of the header, the picture is not decoded
+          return ['width' => $exception->getWidth(), 'height' => $exception->getHeight()];
+        }
         $this->reelImagePath = $reelImagePath;
         $this->image = $this->imagine->open($reelImagePath);
         $params['width'] = $this->getWidth();

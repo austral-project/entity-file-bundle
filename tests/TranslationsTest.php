@@ -49,6 +49,7 @@ final class TranslationsTest extends TestCase
       'file.errors.maxSize',
       'file.errors.mimeTypes',
       'file.errors.required',
+      'file.errors.tooManyPixels',
       new SvgSecurity()->message,
       new SvgSecurity()->unreadableMessage,
     ] as $key)
@@ -81,6 +82,7 @@ final class TranslationsTest extends TestCase
   public static function parameters(): iterable
   {
     yield 'file.errors.maxSize' => ['file.errors.maxSize', ['{{ size }}', '{{ limit }}', '{{ suffix }}']];
+    yield 'file.errors.tooManyPixels' => ['file.errors.tooManyPixels', ['{{ width }}', '{{ height }}', '{{ max_pixels }}']];
   }
 
   /**

@@ -57,6 +57,9 @@ class AustralEntityFileExtension extends Extension
     $container->setParameter('austral_entity_file.private.access_role', \is_string($accessRole) && '' !== $accessRole ? $accessRole : null);
     $container->setParameter('austral_entity_file.private.x_accel_redirect.enabled', $config['private']['x_accel_redirect']['enabled']);
     $container->setParameter('austral_entity_file.private.x_accel_redirect.prefix', $config['private']['x_accel_redirect']['prefix']);
+    $container->setParameter('austral_entity_file.remote_import.max_size', $config['remote_import']['max_size']);
+    $container->setParameter('austral_entity_file.remote_import.timeout', (float) $config['remote_import']['timeout']);
+    $container->setParameter('austral_entity_file.max_pixels', $config['max_pixels']);
 
     // public folder defined by the project, read before parameters.yaml gives its default value
     $projectPublicPath = $container->hasParameter('austral.file.public.path') ? $container->getParameter('austral.file.public.path') : null;

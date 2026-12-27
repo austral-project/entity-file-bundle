@@ -43,6 +43,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Form\Extension\HttpFoundation\HttpFoundationExtension;
 use Symfony\Component\Form\Extension\Validator\ValidatorExtension;
+use Symfony\Component\Form\FormError;
 use Symfony\Component\Form\FormInterface;
 use Symfony\Component\Form\Forms;
 use Symfony\Component\HttpFoundation\Request;
@@ -208,6 +209,29 @@ final class UploadFormListenerTest extends TestCase
     });
 
     self::assertTrue($result->isSaved());
+  }
+
+  /**
+   * The dimensions of the sent pictures are checked on submit (max_pixels): with an error, nothing is uploaded.
+   */
+  public function testPicturesAboveTheMaximumNumberOfPixelsAreRefusedOnSubmit(): void
+  {
+    $object = new FileEntity();
+    $mapper = $this->mapper(UploadField::create('image'), $this->fieldMapping(new UploadParameters('image')), $object);
+    $form = $this->form($mapper, $object);
+    $this->fileUploader->method('validateRequiredFiles')->willReturn(true);
+    $this->fileUploader->expects(self::once())->method('validateImageSizes')->with($form, $object)->willReturnCallback(static function (FormInterface $form): bool {
+      $form->get('image')->addError(new FormError('The picture is too large.'));
+
+      return false;
+    });
+    $this->fileUploader->expects(self::never())->method('uploadFiles');
+
+    $result = new FormHandler($this->dispatcher)->process($form, Request::create('/', 'POST', ['form_austral' => ['title' => 'A']]), static function (): void {
+    });
+
+    self::assertFalse($result->isSaved());
+    self::assertSame('The picture is too large.', $form->get('image')->getErrors()[0]->getMessage());
   }
 
   public function testUploadErrorIsAFormUploadException(): void
