@@ -103,6 +103,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A `#[Cropper]` of an entity without picto takes the picto of the cropper of the configuration with the same key (`desktop`: `austral-picto/monitor`, `tablet`: `austral-picto/pad`, `mobile`: `austral-picto/smartphone`): its tab and its thumbnail in the upload field had no picto
 - `FileUploader::deleteThumbnails()` ignores a folder of the entity that is not inside the folder of the thumbnails of the field, with or without sub-folder.
 - The errors of a file (too large, format, required) are sentences, in French and in English: their translations were in the domain `austral`, a constraint reads the domain `validators`, and a required file displayed `required`. `FileUploader` receives the translator (last argument, optional).
 - Cropping an image failed with a `TypeError` when a measure of cropper.js was not a whole number of pixels. The measures are rounded after the zoom and kept inside the image; nothing is cropped when they cannot be used.

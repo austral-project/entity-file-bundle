@@ -196,6 +196,13 @@ class EntityMappingListener
                 else
                 {
                   $cropperObject = $cropper;
+                  // A cropper of the entity without picto: the picto of the cropper of the configuration with its key
+                  // (desktop, tablet, mobile...), when there is one
+                  if (null === $cropperObject->picto || '' === $cropperObject->picto)
+                  {
+                    $picto = $this->cropperConfiguration->get("{$cropperObject->key}.picto", null);
+                    $cropperObject->picto = \is_string($picto) && '' !== $picto ? $picto : null;
+                  }
                 }
                 unset($attributesEnabled[AustralFile\Croppers::class]->croppers[$key]);
                 $attributesEnabled[AustralFile\Croppers::class]->croppers[$cropperObject->key] = $cropperObject;
