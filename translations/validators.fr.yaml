@@ -1,6 +1,7 @@
 # French translations of the validation messages ("validators" domain)
 "The SVG file contains potentially dangerous code (scripts or JavaScript events).": "Le fichier SVG contient du code potentiellement dangereux (scripts ou évènements JavaScript)."
 "The SVG file cannot be read.": "Impossible de lire le fichier SVG."
+"The SVG file loads an external resource: embed its images, fonts and styles in the file.": "Le fichier SVG charge une ressource externe : intégrez ses images, polices et styles dans le fichier."
 
 file:
   errors:

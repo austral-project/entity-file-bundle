@@ -19,7 +19,8 @@ use Symfony\Component\Validator\ConstraintValidator;
 use Symfony\Component\Validator\Exception\UnexpectedTypeException;
 
 /**
- * Refuses an SVG file that contains code: the file is parsed as XML and the document is checked, not its source
+ * Refuses an SVG file that contains code, or that loads an external resource (its address would receive the IP of each
+ * visitor who opens the file): the file is parsed as XML and the document is checked, not its source
  * (encoding, prefixes and character references are resolved by the parser).
  *
  * @author Matthieu Beurel <matthieu@austral.dev>
@@ -91,6 +92,10 @@ class SvgSecurityValidator extends ConstraintValidator
       if ($undefinedEntity || $this->hasDangerousCode($document))
       {
         $this->context->buildViolation($constraint->message)->addViolation();
+      }
+      elseif ($this->hasExternalResource($document))
+      {
+        $this->context->buildViolation($constraint->externalResourceMessage)->addViolation();
       }
     }
   }
@@ -209,6 +214,69 @@ class SvgSecurityValidator extends ConstraintValidator
   }
 
   /**
+   * Whether the file loads something else than itself: an image, a symbol, a font, a filter... A link (<a>) loads nothing
+   * until it is clicked.
+   *
+   * @param \DOMDocument $document
+   *
+   * @return bool
+   */
+  private function hasExternalResource(\DOMDocument $document): bool
+  {
+    foreach ($document->getElementsByTagName('*') as $element)
+    {
+      $elementName = $this->localName($element);
+      if ('style' === $elementName && $this->isExternalStyle($element->textContent))
+      {
+        return true;
+      }
+
+      /** @var \DOMAttr $attribute */
+      foreach ($element->attributes as $attribute)
+      {
+        $external = match ($this->localName($attribute))
+        {
+          'href', 'src' => 'a' !== $elementName && !$this->isEmbeddedUrl($attribute->value),
+          // style, but also fill, filter, mask... and the values of their animations
+          default => $this->isExternalStyle($attribute->value),
+        };
+        if ($external)
+        {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Whether a URL is an anchor of the file or an embedded bitmap image. A relative path is not: it is a request to the
+   * site, sent with the cookies of the visitor.
+   *
+   * @param string $url
+   *
+   * @return bool
+   */
+  private function isEmbeddedUrl(string $url): bool
+  {
+    return 1 === preg_match('~^(#|data:image/(png|jpe?g|gif|webp)[;,]|$)~', $this->normalize($url));
+  }
+
+  /**
+   * Whether a style loads something else than an anchor of the file or embedded data, CSS escapes (\75rl) decoded.
+   *
+   * @param string $style
+   *
+   * @return bool
+   */
+  private function isExternalStyle(string $style): bool
+  {
+    // the parenthesis of a CSS function cannot be escaped
+    return str_contains($style, '(') && 1 === preg_match('~url\((?!["\']?(#|data:|["\']?\)))|image-set\(~', $this->normalize($this->decodeStyle($style)));
+  }
+
+  /**
    * Whether a link is an anchor, an http(s) URL, a relative path or an embedded bitmap image.
    *
    * @param string $url
@@ -245,13 +313,23 @@ class SvgSecurityValidator extends ConstraintValidator
    */
   private function isDangerousStyle(string $style): bool
   {
-    $style = preg_replace_callback(
+    return 1 === preg_match('/javascript:|expression\(|@import/', $this->normalize($this->decodeStyle($style)));
+  }
+
+  /**
+   * A style with its CSS escapes decoded.
+   *
+   * @param string $style
+   *
+   * @return string
+   */
+  private function decodeStyle(string $style): string
+  {
+    return preg_replace_callback(
       '/\\\\(?:([0-9a-f]{1,6})\s?|([^\r\n]))/i',
       static fn (array $matches): string => '' !== $matches[1] ? (string) mb_chr((int) hexdec($matches[1]), 'UTF-8') : $matches[2],
       $style
     ) ?? $style;
-
-    return 1 === preg_match('/javascript:|expression\(|@import/', $this->normalize($style));
   }
 
   /**

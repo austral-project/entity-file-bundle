@@ -24,7 +24,7 @@ use Symfony\Component\Validator\Exception\UnexpectedTypeException;
 use Symfony\Component\Validator\Test\ConstraintValidatorTestCase;
 
 /**
- * The files of the usual editors are accepted, the ones that contain code are refused, whatever the way it is written.
+ * The files of the usual editors are accepted, the ones that contain code or load an external resource are refused, whatever the way it is written.
  *
  * @extends ConstraintValidatorTestCase<SvgSecurityValidator>
  *
@@ -83,6 +83,11 @@ final class SvgSecurityValidatorTest extends ConstraintValidatorTestCase
     {
       yield "embedded {$format}" => [self::SVG."<image width=\"1\" height=\"1\" xlink:href=\"data:image/{$format};base64,AAAA\"/></svg>"];
     }
+    yield 'embedded font and image in a style' => [self::SVG.'<style>@font-face{font-family:a;src:url("data:font/woff2;base64,AAAA")}.a{background:url(data:image/png;base64,AAAA)}</style></svg>'];
+    yield 'anchors in the attributes' => [self::SVG.'<g fill="url(#a)" stroke="url( \'#b\' )" clip-path="url(&quot;#c&quot;)" filter="url(#d) blur(2px)" mask="none"/></svg>'];
+    yield 'anchors in the animations' => [self::SVG.'<rect><animate attributeName="fill" values="url(#a);url(#b)" dur="1s"/><animateMotion><mpath href="#path"/></animateMotion></rect></svg>'];
+    yield 'empty links' => [self::SVG.'<image href=""/><path fill="url()" stroke="url(\'\')"/></svg>'];
+    yield 'text that looks like an address' => [self::SVG.'<text aria-label="Page (https://austral.dev)">https://austral.dev/logo.png</text></svg>'];
     yield 'animation of a drawing' => [self::SVG.'<circle r="1"><animate attributeName="r" from="1" to="5" values="1;5;1" dur="1s"/><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1s"/></circle></svg>'];
     yield 'UTF-16' => [self::utf16(self::SVG.'<path d="M0 0"/></svg>')];
   }
@@ -164,6 +169,49 @@ final class SvgSecurityValidatorTest extends ConstraintValidatorTestCase
     $this->validator->validate($this->file($content), $constraint);
 
     $this->buildViolation($constraint->message)->assertRaised();
+  }
+
+  /**
+   * @return iterable<string, array{string}>
+   */
+  public static function externalFiles(): iterable
+  {
+    foreach (['image', 'use', 'feImage', 'linearGradient', 'pattern', 'textPath', 'mpath'] as $element)
+    {
+      yield "element {$element}" => [self::SVG."<{$element} href=\"https://example.com/a.svg#a\"/></svg>"];
+    }
+    yield 'xlink' => [self::SVG.'<image xlink:href="http://example.com/a.png"/></svg>'];
+    yield 'without protocol' => [self::SVG.'<image href="//example.com/a.png"/></svg>'];
+    yield 'relative path' => [self::SVG.'<image href="/logout"/></svg>'];
+    yield 'image in a link' => [self::SVG.'<a href="https://austral.dev"><image href="https://example.com/a.png"/></a></svg>'];
+    yield 'address after spaces' => [self::SVG.'<image href=" &#10; https://example.com/a.png"/></svg>'];
+
+    foreach (['url(https://example.com/a.png)', 'url( "https://example.com/a.png" )', "URL('//example.com/a.png')", 'url(a.png)', '\75rl(https://example.com/a.png)', 'url(#a) url(https://example.com/a.png)', 'image-set("https://example.com/a.png" 1x)'] as $value)
+    {
+      yield "style element: {$value}" => [self::SVG."<style>.a{fill:{$value}}</style></svg>"];
+      yield "style attribute: {$value}" => [self::SVG.'<path style="fill:'.htmlspecialchars($value).'"/></svg>'];
+      yield "attribute: {$value}" => [self::SVG.'<path fill="'.htmlspecialchars($value).'"/></svg>'];
+    }
+    yield 'font' => [self::SVG.'<style>@font-face{font-family:a;src:url(https://example.com/a.woff2)}</style></svg>'];
+    foreach (['to', 'from', 'values'] as $attribute)
+    {
+      yield "animation, {$attribute}" => [self::SVG."<animate attributeName=\"fill\" {$attribute}=\"url(https://example.com/a.svg#a)\"/></svg>"];
+    }
+  }
+
+  /**
+   * @param string $content
+   *
+   * @return void
+   */
+  #[DataProvider('externalFiles')]
+  public function testAFileThatLoadsAnExternalResourceIsRefused(string $content): void
+  {
+    $constraint = new SvgSecurity();
+
+    $this->validator->validate($this->file($content), $constraint);
+
+    $this->buildViolation($constraint->externalResourceMessage)->assertRaised();
   }
 
   /**

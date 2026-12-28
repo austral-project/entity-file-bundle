@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - A picture above `max_pixels` (40 million pixels by default) is no longer decoded: an upload is refused, and the thumbnail or the cropping of a stored picture above it is not generated (the thumbnail answers 404).
+- `SvgSecurity` refuses an SVG file that loads an external resource (image, symbol, font, filter..., in a link or in a style), with its own message (`externalResourceMessage`): opening the file sent a request to another site. The links (`<a>`), the anchors of the file and the embedded images and fonts are accepted.
 - `FileUploader::uploadFile()` deletes the moved file when the picture cannot be processed (instead of leaving it in the folder of the field), then throws the exception again.
 - `FileUploader::checkCurrentTranslation()` is public (it was protected): a caller can check the language before preparing a file.
 - `Image::open()` throws an `\InvalidArgumentException` (was `\Exception`) when the file is not a picture, with the name of the file and no path in its message: the thumbnail of such a file answers 404 instead of 500.

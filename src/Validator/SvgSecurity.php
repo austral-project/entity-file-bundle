@@ -16,7 +16,7 @@ namespace Austral\EntityFileBundle\Validator;
 use Symfony\Component\Validator\Constraint;
 
 /**
- * Validates that an uploaded SVG file contains no script nor JavaScript event handler.
+ * Validates that an uploaded SVG file contains no script nor JavaScript event handler, and loads no external resource.
  *
  * @author Matthieu Beurel <matthieu@austral.dev>
  */
@@ -26,4 +26,6 @@ class SvgSecurity extends Constraint
   public string $unreadableMessage = 'The SVG file cannot be read.';
 
   public string $message = 'The SVG file contains potentially dangerous code (scripts or JavaScript events).';
+
+  public string $externalResourceMessage = 'The SVG file loads an external resource: embed its images, fonts and styles in the file.';
 }

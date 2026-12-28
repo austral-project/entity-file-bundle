@@ -247,6 +247,9 @@ A class that extends `FileUploader` and overrides `copyFilename()`, `copyFile()`
 An SVG file whose DOCTYPE declares entities (`<!ENTITY …>`, some old exports of Illustrator) is refused: export it again
 without them.
 
+An SVG file that loads an image, a font or a style from an address (`<image href="https://…">`, `url(https://…)`), relative
+paths included, is refused too: embed them in the file (`data:`). The files already uploaded are not checked again.
+
 ### Compression command
 
 Remove the option `--force` (`-f`) of `austral:file:compress` from your scripts: it had no effect, and is now refused.

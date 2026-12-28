@@ -52,6 +52,7 @@ final class TranslationsTest extends TestCase
       'file.errors.tooManyPixels',
       new SvgSecurity()->message,
       new SvgSecurity()->unreadableMessage,
+      new SvgSecurity()->externalResourceMessage,
     ] as $key)
     {
       yield $key => [$key];
