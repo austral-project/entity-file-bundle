@@ -40,7 +40,7 @@ austral_entity_file:
         options:
             webp:       { quality: 70 }
     cropper:                        # merged with the default croppers: desktop, tablet, mobile
-        desktop:    { name: desktop, picto: austral-picto-monitor, ratio: '16/9' }
+        desktop:    { name: desktop, picto: austral-picto/monitor, ratio: '16/9' }    # name translated: cropper.desktop.name (domain austral)
     image_size:                     # merged with the default sizes (default: 100 to 10000 pixels)
         default:
             width:  { min: 100, max: 10000 }
@@ -108,12 +108,44 @@ added by the Admin class, in any node of the layout, receives the inputs it does
 required file too when it has one of these inputs. With design-bundle, these inputs are shown in the modal of the
 upload field, under the informations of the file.
 
-## Import of a picture from an address
+## Replaced and deleted files
 
-`RemoteFileImporter` (public alias `austral.entity_file.remote_file_importer`) downloads a picture from a public HTTPS
-address and stores it in a file field, by the same path as a file sent by the administration (`FileUploader::uploadFile()`:
-cleaned name, folder of the field, processing of the picture, deletion of the former file and of its thumbnails). It is meant for
-commands, migrations and AI tools. The entity is not saved: persist and flush it yourself.
+A flush that fails or is rolled back does not leave the database pointing to a deleted file. When a file is replaced
+(upload, import) or deleted by the form, the field changes at once, but the former file, its WebP copy, its croppings
+and its thumbnails are deleted only after the flush that saves the new value. The files of a removed entity are deleted
+after the flush that removes it. A file used by another translation of the entity is kept.
+
+A new file whose value is never saved (the flush fails, or the entity is never flushed) is removed with its WebP copy and
+its croppings at the end of the request or of the command (`kernel.terminate`, `console.terminate`), or between two
+messages of a worker (`kernel.reset`): flush the entity before the end of the request or of the command. The files
+waiting for a flush are kept by `PendingFileRegistry`; `DoctrineListener` calls it on `onFlush` and `postFlush`.
+
+A flush made inside a transaction (`wrapInTransaction()`, `beginTransaction()`, the `doctrine_transaction` middleware of
+Messenger) is not a save yet: nothing is deleted after it. At the end of the request, of the command or of the message,
+the row is read again in the database, outside of any transaction (on the primary of a primary/replica connection; the
+identifier converted by its Doctrine type, an `Uuid` too; the root table of a `JOINED` inheritance for a removed entity):
+
+- the former file is deleted only when the database no longer points to it;
+- the new file is removed only when the database does not point to it (transaction rolled back);
+- the files of a removed entity are deleted only when its row no longer exists.
+
+A value saved inside a transaction and replaced again in the same request keeps its file until the new value is saved.
+
+When the row cannot be read (transaction still open at that moment, connection lost, identifier that is an
+association), nothing is deleted and a warning is logged: a file may be left without owner, the database does not point
+to a deleted file.
+
+With `messenger:consume --no-reset`, the services are not reset between two messages: the files waiting for a check stay
+in memory until the worker stops (no data is lost, the former files are deleted later, the new files never saved are
+removed later).
+
+## Import of a file from an address
+
+`RemoteFileImporter` (public alias `austral.entity_file.remote_file_importer`) downloads a file (a picture, a PDF, a
+document…) from a public HTTPS address and stores it in a file field, by the same path as a file sent by the administration (`FileUploader::uploadFile()`:
+cleaned name, folder of the field, processing of the picture, deletion of the former file and of its thumbnails after the
+flush). It is meant for commands, migrations and AI tools. The entity is not saved: persist and flush it yourself; the
+imported file is removed at the end of the request or of the command if the entity is never saved.
 
 ```php
 use Austral\EntityFileBundle\Exception\RemoteFileImportException;
@@ -130,7 +162,7 @@ public function importImage(Page $page, string $url, string $alt): ?string
 {
   try
   {
-    // the alternative text is required when the field declares an altField, and written in it
+    // with an altField, the alternative text is required for a picture, optional for another file, and written in it
     $this->remoteFileImporter->import($page, 'image', $url, $alt);
     $this->entityManager->flush();
 
@@ -154,13 +186,105 @@ en and fr) can be shown to the user or to an AI client, never an internal detail
   the DNS resolution made by `NoPrivateNetworkHttpClient` before each request is not part of it, it cannot be bounded);
 - a file larger than `remote_import.max_size` (default `10M`) or than the `sizeMax` of the field: refused as soon as the
   announced size (`Content-Length`) is too large, and the download is stopped as soon as it goes above;
-- a type that is not JPEG, PNG, WebP or GIF, read from the content (never from the extension or the
-  `Content-Type`), or that is not in the `mimeTypes` of the field when it declares some; SVG is always refused;
+- a type that the field does not accept (see "Accepted types" below), read from the content (never from the extension
+  or the `Content-Type`);
+- a type always refused, even by a field that accepts every type (`*/*`) or that declares no type: web pages (HTML,
+  XHTML), SVG, XML (every `+xml` type too), JavaScript, PHP and scripts (shell, Python, Perl, Ruby…, `text/x-script*`),
+  the types of a web server (`application/x-httpd-*`), programs and binaries (ELF, PE, Mach-O, Java, Android, MSI)
+  and the messages (`message/*`: e-mails, MHTML) (`RemoteFileImporter::REFUSED_MIME_TYPES` and
+  `REFUSED_MIME_TYPE_PATTERNS`, key `file.import.errors.refusedType`);
+- a type whose extension is refused: the extension that the stored file would get (the first one of the type read)
+  is in `RemoteFileImporter::REFUSED_EXTENSIONS` (html, htm, shtml, xht, xhtml, svg, svgz, xml, xsl, js, mjs, cjs, php,
+  php3 to php8, phtml, phar, swf, wasm, hta, htc, eml, mht, mhtml, exe, dll, bat, cmd, vbs, ps1, asp, aspx, jsp, jar,
+  appcache, sh, py, pl, cgi);
+- a polyglot: a file that is not a picture and starts with a script, a web page, XML or the signature of a program
+  (`<?php`, `<html`, `#!`, ELF, `MZ`, Mach-O, Flash, WebAssembly…), or holds one of these markers (case insensitive):
+  `<?php`, `<?=`, `<script`, `<html`, `<!doctype html`, `<iframe`, `<svg`, `<body`, `<img`, `<object`, `<embed`, `<meta`,
+  `<base`, `<form`, `<style`, `<a `, `<!--`, `javascript:`, `<hta:`. The markers are searched in the first 1024 bytes
+  (plus 32, so that a marker across the limit is found), and in the whole file for a text (`text/plain`, `text/csv`, at
+  most 10 MB). A legitimate text or CSV that speaks of HTML (`<a `, `<!--`…) is refused too: a compromise accepted for
+  the security. This check is only a second line of defense: see "Serving the uploaded files";
 - a picture above `max_pixels` (dimensions read from the header, never decoded), or that cannot be read or processed:
   no file is left in the folder of the field;
-- a field that declares an `altField` without alternative text, or with a text longer than 255 characters (control
-  characters and format characters such as bidirectional controls and zero width spaces are removed, spaces collapsed), a field that is not a file field;
+- a picture without alternative text when the field declares an `altField` (refused before the download when the field
+  accepts pictures only, after it otherwise), or an alternative text longer than 255 characters (control characters and
+  format characters such as bidirectional controls and zero width spaces are removed, spaces collapsed), a field that
+  is not a file field;
 - a translated field when the entity has no translation in its current language (checked before the download).
+
+### Accepted types
+
+The type is read from the content of the file (fileinfo, through `symfony/mime`, as the `File` constraint of the
+administration), and matched with the `mimeTypes` of the field as the administration does: the same type, `type/*` for
+every subtype (`application/*`), and `*/*` for every type. The types of the field are read in lowercase, `image/jpg` as
+`image/jpeg`. The types always refused stay refused.
+
+- Pictures: JPEG, PNG, WebP or GIF only (`RemoteFileImporter::ACCEPTED_MIME_TYPES`), whatever the field accepts (SVG,
+  AVIF, BMP… are refused). Their dimensions are checked (`max_pixels`), their alternative text is required when the
+  field declares an `altField`, and they are processed as a picture sent by the administration (WebP copy).
+- Other files: accepted when the field accepts their type, stored as they are (no processing, no WebP copy). Their
+  alternative text is optional: when it is given, it is cleaned with the same rules and written in the `altField`;
+  when it is missing, nothing is written.
+- A field without `mimeTypes` accepts a safe list (`RemoteFileImporter::DEFAULT_MIME_TYPES`): the pictures above, PDF,
+  LibreOffice documents (odt, ods, odp), Microsoft Office documents (docx, xlsx, pptx, doc, xls, ppt), plain text, CSV,
+  RTF and ZIP. A ZIP archive is stored as it is, never extracted: its content is not checked.
+
+The extension of the stored file comes from the type read (`UploadedFile::guessExtension()`), never from the address:
+a PDF at `https://…/report.png` is stored as `report__UNIQID__….pdf`. A type without known extension is refused. The
+size is limited as for a picture: `remote_import.max_size`, lowered by the `sizeMax` of the field.
+
+`acceptedMimeTypes(FieldFileMapping)` gives the types that a field accepts by import (patterns included),
+`isAccepted(string $mimeType, array $acceptedMimeTypes)` and `isRefused(string $mimeType)` apply the rules above.
+
+### Serving the uploaded files
+
+The real protection against a file opened as a page is the way the files are served. `FileController` already sends the
+thumbnails, the downloads (`attachment`) and the private files with `X-Content-Type-Options: nosniff` and a restrictive
+`Content-Security-Policy` (see "Responses"). The public originals of `public/uploads/` are sent by the web server
+itself: give them the same headers, send every file that is not a picture as an attachment, and never run PHP there.
+
+nginx (the `^~` keeps the PHP location of the application from matching a path of `/uploads/`):
+
+```nginx
+location ^~ /uploads/ {
+    add_header X-Content-Type-Options nosniff always;
+    add_header Content-Security-Policy "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox" always;
+
+    # never run PHP in the uploads
+    location ~* \.(php[0-9]?|phtml|phar|phps)$ {
+        deny all;
+    }
+
+    # every file that is not a picture is downloaded (add_header is not inherited: repeat the headers)
+    location ~* \.(?!(jpe?g|png|gif|webp)$)[^./]+$ {
+        add_header X-Content-Type-Options nosniff always;
+        add_header Content-Security-Policy "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox" always;
+        add_header Content-Disposition attachment always;
+    }
+}
+```
+
+Apache (`mod_headers`), in the virtual host:
+
+```apache
+<Directory "/var/www/html/public/uploads">
+    # never run PHP in the uploads (php_admin_flag only with mod_php; the FilesMatch with PHP-FPM too)
+    <IfModule mod_php.c>
+        php_admin_flag engine off
+    </IfModule>
+    <FilesMatch "(?i)\.(php[0-9]?|phtml|phar|phps)$">
+        Require all denied
+    </FilesMatch>
+
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Content-Security-Policy "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
+
+    # every file that is not a picture is downloaded
+    <FilesMatch "(?i)\.(?!(jpe?g|png|gif|webp)$)[^.]+$">
+        Header always set Content-Disposition "attachment"
+    </FilesMatch>
+</Directory>
+```
 
 The download uses its own HTTP client, never the `http_client` of the application, with a short timeout
 (`remote_import.timeout`, default 10 seconds: idle timeout of each request, and the whole download is bounded to 3

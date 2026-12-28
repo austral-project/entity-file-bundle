@@ -31,8 +31,11 @@ services:
     arguments:
       $mapping:         '@austral.entity.mapping'
       $fileUploader:    '@austral.entity_file.uploader'
+      $pendingFiles:    '@austral.entity_file.pending_files'
     tags:
       - { name: doctrine.event_listener, event: preRemove }
+      - { name: doctrine.event_listener, event: onFlush }
+      - { name: doctrine.event_listener, event: postFlush }
 
   Austral\EntityFileBundle\Listener\EntityMappingListener:
     arguments:
@@ -94,10 +97,24 @@ services:
       $cropperConfiguration:  '@austral.entity_file.cropper.config'
       $image:                 '@austral.entity_file.image'
       $translator:            '@?translator'
+      $pendingFiles:          '@austral.entity_file.pending_files'
 
   austral.entity_file.uploader:
     alias:    Austral\EntityFileBundle\File\Upload\FileUploader
     public:   true
+
+  # Files waiting for the save of their entity: deleted after the flush, new files never saved removed at the end of
+  # the request or of the command, and between two messages of a worker
+  Austral\EntityFileBundle\File\Upload\PendingFileRegistry:
+    arguments:
+      $logger:                '@?logger'
+    tags:
+      - { name: kernel.reset, method: reset }
+      - { name: kernel.event_listener, event: kernel.terminate, method: reset }
+      - { name: kernel.event_listener, event: console.terminate, method: reset }
+
+  austral.entity_file.pending_files:
+    alias:    Austral\EntityFileBundle\File\Upload\PendingFileRegistry
 
   Austral\EntityFileBundle\File\Download\FileDownloader:
     arguments:

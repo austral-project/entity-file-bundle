@@ -92,7 +92,7 @@ final class UploadFormListenerTest extends TestCase
     $mapper = $this->mapper(UploadField::create('image'), $this->fieldMapping(
       new UploadParameters('image', false, ['image/png', 'image/jpeg'], '2M'),
       new ImageSize(null, 800, null, 600),
-      new Croppers([new Cropper('wide', 'austral-picto-wide', '16/9')]),
+      new Croppers([new Cropper('wide', 'austral-picto/wide', '16/9')]),
     ));
     $field = $mapper->getField('image');
 
@@ -103,7 +103,7 @@ final class UploadFormListenerTest extends TestCase
     self::assertSame('file.errors.maxSize', $field->getMaxSizeMessage());
     self::assertSame('file.errors.mimeTypes', $field->getMimeTypesMessage());
     self::assertSame(['min_width' => 800, 'max_width' => null, 'min_height' => 600, 'max_height' => null], $field->getImageSizes());
-    self::assertSame('wide', $field->getCropper()['wide']['name']);
+    self::assertSame('cropper.wide.name', $field->getCropper()['wide']['name'], 'Translated by the modal of the upload.');
     self::assertEqualsWithDelta(16 / 9, $field->getCropper()['wide']['aspect_ratio'], 0.0001);
     self::assertFalse($field->isRequired());
   }

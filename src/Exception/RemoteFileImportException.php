@@ -70,6 +70,10 @@ final class RemoteFileImportException extends \RuntimeException implements Trans
 
   public const string INVALID_IMAGE = 'file.import.errors.invalidImage';
 
+  public const string REFUSED_TYPE = 'file.import.errors.refusedType';
+
+  public const string INVALID_FILE = 'file.import.errors.invalidFile';
+
   /**
    * @param string                $messageKey        Translation key (one of the constants of this class)
    * @param array<string, string> $messageParameters Parameters of the message (%name% => value)

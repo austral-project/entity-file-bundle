@@ -30,7 +30,7 @@ file:
     dimensionMaxJs:                 "La dimension de l'image est trop grande (__WIDTH__ x __HEIGHT__). Valeur acceptée __WIDTH_ACCEPTED__ x __HEIGHT_ACCEPTED__"
   import:
     errors:
-      invalidUrl:                   "L'adresse n'est pas valide : donner l'adresse HTTPS complète de l'image."
+      invalidUrl:                   "L'adresse n'est pas valide : donner l'adresse HTTPS complète du fichier."
       httpsOnly:                    "Seules les adresses HTTPS peuvent être importées."
       credentials:                  "L'adresse ne doit contenir ni nom d'utilisateur ni mot de passe."
       blocked:                      "Cette adresse est refusée ou introuvable : elle n'existe pas, ou elle mène à un réseau privé, local ou réservé."
@@ -43,13 +43,15 @@ file:
       mimeType:                     "Le format de ce fichier (%mimeType%) n'est pas accepté. Formats acceptés : %accepted%."
       altRequired:                  "Le texte alternatif de l'image du champ « %field% » est obligatoire."
       unknownField:                 "Le champ « %field% » n'est pas un champ fichier de cette entité."
-      noAcceptedType:               "Le champ « %field% » n'accepte aucun des formats qui peuvent être importés (%accepted%)."
+      noAcceptedType:               "Le champ « %field% » n'accepte aucun des formats qui peuvent être importés (%accepted%) : les pages web, SVG, XML, scripts et programmes sont toujours refusés, et les images doivent être en JPEG, PNG, WebP ou GIF."
       port:                         "Seul le port HTTPS standard (443) peut être utilisé."
       timeout:                      "Le téléchargement a pris trop de temps (plus de %seconds% secondes)."
       noTranslation:                "L'entité n'a pas de traduction dans sa langue courante : choisir une langue existante, ou ajouter la traduction avant l'import."
       altInvalid:                   "Le texte alternatif de l'image du champ « %field% » doit être un texte de %max% caractères au plus."
       tooManyPixels:                "L'image est trop grande (%width% x %height% pixels) : le maximum est de %maxPixels% pixels."
       invalidImage:                 "L'image ne peut pas être lue ni traitée."
+      refusedType:                  "Ce fichier (%mimeType%) ne peut pas être importé : les pages web, SVG, XML, scripts et programmes sont toujours refusés, même dans un autre fichier."
+      invalidFile:                  "Le fichier ne peut pas être enregistré."
 
 
 fields:

@@ -336,17 +336,17 @@ class Configuration implements ConfigurationInterface
     return [
       'desktop' => [
         'name' => 'desktop',
-        'picto' => 'austral-picto-monitor',
+        'picto' => 'austral-picto/monitor',
         'ratio' => '',
       ],
       'tablet' => [
         'name' => 'tablet',
-        'picto' => 'austral-picto-pad',
+        'picto' => 'austral-picto/pad',
         'ratio' => '',
       ],
       'mobile' => [
         'name' => 'mobile',
-        'picto' => 'austral-picto-smartphone',
+        'picto' => 'austral-picto/smartphone',
         'ratio' => '',
       ],
     ];

@@ -330,14 +330,14 @@ final class RemoteFileImporterTest extends TestCase
    */
   public static function refusedContents(): iterable
   {
-    yield 'text named .png' => ['Hello, I am not a picture.', [], RemoteFileImportException::MIME_TYPE];
-    yield 'HTML' => ['<!DOCTYPE html><html><body>Not found</body></html>', [], RemoteFileImportException::MIME_TYPE];
+    yield 'text named .png, the field accepts PNG only' => ['Hello, I am not a picture.', ['image/png'], RemoteFileImportException::MIME_TYPE];
+    yield 'HTML' => ['<!DOCTYPE html><html><body>Not found</body></html>', [], RemoteFileImportException::REFUSED_TYPE];
     yield 'SVG' => ['<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>alert(1)</script></svg>', [], RemoteFileImportException::SVG];
     yield 'SVG accepted by the field' => ['<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>', ['image/svg+xml', 'image/png'], RemoteFileImportException::SVG];
     yield 'JPEG, the field accepts PNG only' => [self::picture('imagejpeg'), ['image/png'], RemoteFileImportException::MIME_TYPE];
     yield 'AVIF (not handled by Austral)' => [self::AVIF, [], RemoteFileImportException::MIME_TYPE];
     yield 'AVIF accepted by the field' => [self::AVIF, ['image/avif', 'image/png'], RemoteFileImportException::MIME_TYPE];
-    yield 'PDF accepted by the field' => ["%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF", ['application/pdf', 'image/png'], RemoteFileImportException::MIME_TYPE];
+    yield 'PDF, the field accepts PNG only' => ["%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF", ['image/png'], RemoteFileImportException::MIME_TYPE];
   }
 
   /**
@@ -364,13 +364,14 @@ final class RemoteFileImporterTest extends TestCase
    */
   public static function fieldMimeTypes(): iterable
   {
-    yield 'no MIME type' => [[], RemoteFileImporter::ACCEPTED_MIME_TYPES];
+    yield 'no MIME type' => [[], RemoteFileImporter::DEFAULT_MIME_TYPES];
     yield 'default_image' => [['image/jpg', 'image/jpeg', 'image/png', 'image/gif', 'image/svg', 'image/svg+xml'], ['image/jpeg', 'image/png', 'image/gif']];
     yield 'image/jpg only' => [['image/jpg'], ['image/jpeg']];
-    yield 'every image' => [['image/*'], RemoteFileImporter::ACCEPTED_MIME_TYPES];
-    yield 'every type' => [['*/*'], RemoteFileImporter::ACCEPTED_MIME_TYPES];
-    yield 'PDF only' => [['application/pdf'], []];
+    yield 'every image' => [['image/*'], ['image/*']];
+    yield 'every type' => [['*/*'], ['*/*']];
+    yield 'PDF only' => [['Application/PDF'], ['application/pdf']];
     yield 'AVIF only' => [['image/avif'], []];
+    yield 'types always refused only' => [['text/html', 'application/xhtml+xml', 'text/x-php', 'application/x-httpd-php', 'application/rss+xml'], []];
   }
 
   /**
@@ -386,13 +387,14 @@ final class RemoteFileImporterTest extends TestCase
   }
 
   /**
-   * A field that accepts no picture is refused before any request.
+   * A field that accepts nothing that can be imported is refused before any request.
    */
   public function testAFieldWithoutAcceptedTypeIsRefused(): void
   {
     $client = $this->clientWithoutRequest();
 
-    $exception = $this->assertRefused(RemoteFileImportException::NO_ACCEPTED_TYPE, fn () => $this->importer($client, mimeTypes: ['application/pdf'])->import(new PictureEntity(), 'image', self::URL, 'Alt'));
+    $exception = $this->assertRefused(RemoteFileImportException::NO_ACCEPTED_TYPE, fn () => $this->importer($client, mimeTypes: ['text/html', 'image/avif'])->import(new PictureEntity(), 'image', self::URL, 'Alt'));
+    self::assertSame('text/html, image/avif', $exception->getMessageParameters()['%accepted%']);
     self::assertSame('image', $exception->getMessageParameters()['%field%']);
     self::assertSame(0, $client->getRequestsCount());
   }
@@ -408,7 +410,8 @@ final class RemoteFileImporterTest extends TestCase
   }
 
   /**
-   * With an altField, the alternative text is required: refused before any request.
+   * With an altField, the alternative text of a picture is required: refused before any request when the field accepts
+   * pictures only.
    */
   #[DataProvider('missingAlternativeTexts')]
   public function testTheAlternativeTextIsRequiredWithAnAltField(?string $alt): void
@@ -416,10 +419,26 @@ final class RemoteFileImporterTest extends TestCase
     $client = $this->clientWithoutRequest();
     $entity = new PictureEntity();
 
-    $exception = $this->assertRefused(RemoteFileImportException::ALT_REQUIRED, fn () => $this->importer($client)->import($entity, 'image', self::URL, $alt));
+    $exception = $this->assertRefused(RemoteFileImportException::ALT_REQUIRED, fn () => $this->importer($client, mimeTypes: ['image/jpeg', 'image/png'])->import($entity, 'image', self::URL, $alt));
     self::assertSame(['%field%' => 'image'], $exception->getMessageParameters());
     self::assertSame(0, $client->getRequestsCount());
     self::assertNull($entity->getImage());
+  }
+
+  /**
+   * A field that accepts other files too: the picture downloaded without alternative text is refused, nothing is
+   * stored.
+   */
+  #[DataProvider('missingAlternativeTexts')]
+  public function testThePictureWithoutAlternativeTextIsRefusedAfterTheDownload(?string $alt): void
+  {
+    $client = new MockHttpClient([new MockResponse(self::png())]);
+    $entity = new PictureEntity();
+
+    $this->assertRefused(RemoteFileImportException::ALT_REQUIRED, fn () => $this->importer($client)->import($entity, 'image', self::URL, $alt));
+    self::assertSame(1, $client->getRequestsCount());
+    self::assertNull($entity->getImage());
+    self::assertFalse(is_dir("{$this->root}/uploads"), 'Nothing is written in the folder of the field.');
   }
 
   /**
@@ -601,7 +620,7 @@ final class RemoteFileImporterTest extends TestCase
   }
 
   /**
-   * Refused before any request.
+   * Refused before any request (a text reduced to nothing is missing: required by a field that accepts pictures only).
    */
   #[DataProvider('invalidAlternativeTexts')]
   public function testAnInvalidAlternativeTextIsRefused(string $alt, string $messageKey): void
@@ -609,7 +628,7 @@ final class RemoteFileImporterTest extends TestCase
     $client = $this->clientWithoutRequest();
     $entity = new PictureEntity();
 
-    $this->assertRefused($messageKey, fn () => $this->importer($client)->import($entity, 'image', self::URL, $alt));
+    $this->assertRefused($messageKey, fn () => $this->importer($client, mimeTypes: ['image/jpeg', 'image/png'])->import($entity, 'image', self::URL, $alt));
     self::assertSame(0, $client->getRequestsCount());
     self::assertNull($entity->getImageAlt());
   }

@@ -201,7 +201,8 @@ final class UploadFormListener
       $croppers = [];
       foreach ($fieldMapping->croppers->croppers as $cropper)
       {
-        $croppers[$cropper->key] = ['key' => $cropper->key, 'name' => $cropper->name, 'ratio' => $cropper->ratio, 'picto' => $cropper->picto];
+        // the name is translated by the modal of the upload: cropper.<name>.name (domain austral)
+        $croppers[$cropper->key] = ['key' => $cropper->key, 'name' => "cropper.{$cropper->name}.name", 'ratio' => $cropper->ratio, 'picto' => $cropper->picto];
       }
       $field->setCropper($croppers);
     }

@@ -54,6 +54,8 @@ final class RemoteFileImportExceptionTest extends TestCase
     RemoteFileImportException::ALT_INVALID => ['%field%', '%max%'],
     RemoteFileImportException::TOO_MANY_PIXELS => ['%width%', '%height%', '%maxPixels%'],
     RemoteFileImportException::INVALID_IMAGE => [],
+    RemoteFileImportException::REFUSED_TYPE => ['%mimeType%'],
+    RemoteFileImportException::INVALID_FILE => [],
   ];
 
   public function testEveryKeyIsListed(): void

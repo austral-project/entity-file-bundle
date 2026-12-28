@@ -27,7 +27,7 @@ file:
     dimensionMaxJs:                 "Error dimension is too max"
   import:
     errors:
-      invalidUrl:                   "The address is not valid: give the full HTTPS address of the picture."
+      invalidUrl:                   "The address is not valid: give the full HTTPS address of the file."
       httpsOnly:                    "Only HTTPS addresses can be imported."
       credentials:                  "The address must not contain a user name or a password."
       blocked:                      "This address is refused or cannot be found: it does not exist, or it leads to a private, local or reserved network."
@@ -40,13 +40,15 @@ file:
       mimeType:                     "The format of this file (%mimeType%) is not accepted. Accepted formats: %accepted%."
       altRequired:                  "The alternative text of the picture of the field \"%field%\" is required."
       unknownField:                 "The field \"%field%\" is not a file field of this entity."
-      noAcceptedType:               "The field \"%field%\" accepts none of the formats that can be imported (%accepted%)."
+      noAcceptedType:               "The field \"%field%\" accepts none of the formats that can be imported (%accepted%): web pages, SVG, XML, scripts and programs are always refused, and pictures must be JPEG, PNG, WebP or GIF."
       port:                         "Only the standard HTTPS port (443) can be used."
       timeout:                      "The download took too long (more than %seconds% seconds)."
       noTranslation:                "The entity has no translation in its current language: choose an existing language, or add the translation before the import."
       altInvalid:                   "The alternative text of the picture of the field \"%field%\" must be a text of at most %max% characters."
       tooManyPixels:                "The picture is too large (%width% x %height% pixels): the maximum is %maxPixels% pixels."
       invalidImage:                 "The picture cannot be read or processed."
+      refusedType:                  "This file (%mimeType%) cannot be imported: web pages, SVG, XML, scripts and programs are always refused, even inside another file."
+      invalidFile:                  "The file cannot be stored."
 
 button:
   edit:

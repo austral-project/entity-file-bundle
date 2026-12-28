@@ -24,7 +24,6 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
-use Symfony\Component\Mime\FileinfoMimeTypeGuesser;
 use Symfony\Component\Mime\MimeTypes;
 use Symfony\Component\String\Slugger\AsciiSlugger;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
@@ -32,17 +31,25 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\Service\ResetInterface;
 
 /**
- * Imports a picture from a public HTTPS address into a file field of an entity, by the same path as a file sent by
- * the administration (FileUploader::uploadFile(): name, folder, processing of the picture, deletion of the former
- * file and of its thumbnails). The entity is not saved: the caller persists and flushes it.
+ * Imports a file (a picture, a PDF, a document…) from a public HTTPS address into a file field of an entity, by the
+ * same path as a file sent by the administration (FileUploader::uploadFile(): name, folder, processing of the picture,
+ * deletion of the former file and of its thumbnails). The entity is not saved: the caller persists and flushes it. The
+ * former file is deleted after that flush; the imported file is removed at the end of the request if the entity is
+ * never saved.
+ *
+ * Types: read from the content (never from the extension or the Content-Type header), accepted when the field accepts
+ * them (its mimeTypes, DEFAULT_MIME_TYPES when it declares none). Pictures: JPEG, PNG, WebP or GIF only
+ * (ACCEPTED_MIME_TYPES). Always refused, whatever the field accepts: SVG, web pages, XML, scripts and programs
+ * (REFUSED_MIME_TYPES, REFUSED_MIME_TYPE_PATTERNS), and a file whose beginning holds a script, a web page or the
+ * signature of a program (polyglot). The extension of the stored file comes from the type read.
  *
  * Protections: HTTPS on port 443 only (every redirection too, at most MAX_REDIRECTS), no credentials in the address,
  * private, local and reserved networks refused after the DNS resolution (NoPrivateNetworkHttpClient; the import always
  * connects directly, never through a proxy), one deadline for the whole download (3 times the timeout, redirections
  * included; the DNS resolution made by NoPrivateNetworkHttpClient is not part of it, it cannot be bounded), download
- * streamed to a temporary file and stopped above the maximum size, type read from the content (never from the
- * extension or the Content-Type header), SVG refused, dimensions read from the header and limited by max_pixels
- * before any decoding, nothing left in the folder of the field when the picture cannot be processed.
+ * streamed to a temporary file and stopped above the maximum size, type read from the content, dimensions of a picture
+ * read from the header and limited by max_pixels before any decoding, nothing left in the folder of the field when the
+ * file cannot be stored.
  *
  * @template T of object
  *
@@ -58,7 +65,8 @@ class RemoteFileImporter implements ResetInterface
   public const int MAX_REDIRECTS = 3;
 
   /**
-   * Types that can be imported, read from the content of the file.
+   * Pictures that can be imported, read from the content of the file: another picture type (SVG, AVIF, BMP…) is
+   * refused, whatever the field accepts.
    *
    * @var list<string>
    */
@@ -68,6 +76,162 @@ class RemoteFileImporter implements ResetInterface
     'image/webp',
     'image/gif',
   ];
+
+  /**
+   * Types accepted by a field that declares no MIME type: the pictures of ACCEPTED_MIME_TYPES, PDF, the documents of
+   * LibreOffice (odt, ods, odp) and of Microsoft Office (docx, xlsx, pptx, doc, xls, ppt), plain text, CSV, RTF and ZIP
+   * (stored as it is, never extracted).
+   *
+   * @var list<string>
+   */
+  public const array DEFAULT_MIME_TYPES = [
+    ...self::ACCEPTED_MIME_TYPES,
+    'application/pdf',
+    'application/vnd.oasis.opendocument.text',
+    'application/vnd.oasis.opendocument.spreadsheet',
+    'application/vnd.oasis.opendocument.presentation',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/msword',
+    'application/vnd.ms-excel',
+    'application/vnd.ms-powerpoint',
+    'text/plain',
+    'text/csv',
+    'application/rtf',
+    'text/rtf',
+    'application/zip',
+  ];
+
+  /**
+   * Types always refused, even by a field that accepts every type ("*\/*"): web pages, SVG, XML, JavaScript, PHP and
+   * scripts, programs and binaries. REFUSED_MIME_TYPE_PATTERNS completes them.
+   *
+   * @var list<string>
+   */
+  public const array REFUSED_MIME_TYPES = [
+    'text/html',
+    'application/xhtml+xml',
+    'image/svg+xml',
+    'image/svg',
+    'text/xml',
+    'application/xml',
+    'text/javascript',
+    'application/javascript',
+    'application/x-javascript',
+    'text/ecmascript',
+    'application/ecmascript',
+    'text/x-php',
+    'application/x-php',
+    'text/x-shellscript',
+    'application/x-shellscript',
+    'application/x-sh',
+    'text/x-sh',
+    'application/x-csh',
+    'text/x-python',
+    'text/x-perl',
+    'application/x-perl',
+    'text/x-ruby',
+    'application/x-ruby',
+    'text/x-lua',
+    'text/x-tcl',
+    'text/x-msdos-batch',
+    'application/x-bat',
+    'application/x-executable',
+    'application/x-sharedlib',
+    'application/x-pie-executable',
+    'application/x-object',
+    'application/x-elf',
+    'application/x-coff',
+    'application/x-mach-binary',
+    'application/x-dosexec',
+    'application/vnd.microsoft.portable-executable',
+    'application/x-msdownload',
+    'application/x-msi',
+    'application/java-archive',
+    'application/x-java-archive',
+    'application/java-vm',
+    'application/x-java-applet',
+    'application/vnd.android.package-archive',
+  ];
+
+  /**
+   * Patterns of the types always refused: every XML type ("+xml"), every type of a script language, the types
+   * handled by a web server (application/x-httpd-*) and the messages (message/*: e-mails, MHTML).
+   *
+   * @var list<string>
+   */
+  public const array REFUSED_MIME_TYPE_PATTERNS = [
+    '#\+xml$#',
+    '#^message/#',
+    '#^application/x-httpd-#',
+    '#^text/x-script#',
+    '#(javascript|ecmascript|php|shellscript|python|perl|ruby)#',
+  ];
+
+  /**
+   * Extensions always refused for the stored file (the extension of the type read): a type that a browser or a server
+   * could open as a page, a script, a program or a message, whatever its MIME type.
+   *
+   * @var list<string>
+   */
+  public const array REFUSED_EXTENSIONS = [
+    'html', 'htm', 'shtml', 'xht', 'xhtml', 'svg', 'svgz', 'xml', 'xsl', 'js', 'mjs', 'cjs',
+    'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phtml', 'phar', 'swf', 'wasm', 'hta', 'htc',
+    'eml', 'mht', 'mhtml', 'exe', 'dll', 'bat', 'cmd', 'vbs', 'ps1', 'asp', 'aspx', 'jsp', 'jar',
+    'appcache', 'sh', 'py', 'pl', 'cgi',
+  ];
+
+  /**
+   * Beginnings of the content always refused (case insensitive, after spaces and a byte order mark): scripts, web pages
+   * and XML, even inside a file of an accepted type (polyglot).
+   *
+   * @var list<string>
+   */
+  protected const array REFUSED_BEGINNINGS = ['<?php', '<?=', '<script', '<html', '<!doctype html', '<svg', '<?xml'];
+
+  /**
+   * Signatures always refused at the very start of the content (exact bytes): script with an interpreter ("#!"),
+   * programs ELF, PE ("MZ"), Mach-O and Java classes.
+   *
+   * @var list<string>
+   */
+  protected const array REFUSED_SIGNATURES = ['#!', "\x7fELF", 'MZ', "\xfe\xed\xfa\xce", "\xfe\xed\xfa\xcf", "\xce\xfa\xed\xfe", "\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe"];
+
+  /**
+   * Markers refused in a file that is not a picture (case insensitive): in its first POLYGLOT_HEAD bytes, in the
+   * whole file for a text (TEXT_MIME_TYPES). Some of them ("<a ", "<!--") can be found in a legitimate text that
+   * speaks of HTML: such a text is refused, a compromise accepted for the security.
+   *
+   * @var list<string>
+   */
+  protected const array REFUSED_MARKERS = [
+    '<?php', '<?=', '<script', '<html', '<!doctype html', '<iframe', '<svg', '<body', '<img', '<object', '<embed',
+    '<meta', '<base', '<form', '<style', '<a ', '<!--', 'javascript:', '<hta:',
+  ];
+
+  /**
+   * Number of bytes read at the beginning of a file that is not a picture to look for a script or a web page (read
+   * with POLYGLOT_OVERLAP more bytes, so that a marker across the limit is found).
+   */
+  protected const int POLYGLOT_HEAD = 1024;
+
+  /**
+   * Bytes read after POLYGLOT_HEAD: the length of the longest marker, with a margin.
+   */
+  protected const int POLYGLOT_OVERLAP = 32;
+
+  /**
+   * Types whose whole content is searched for the markers (at most TEXT_SCAN_MAX_SIZE bytes).
+   *
+   * @var list<string>
+   */
+  protected const array TEXT_MIME_TYPES = ['text/plain', 'text/csv'];
+
+  /**
+   * Maximum number of bytes of a text searched for the markers.
+   */
+  protected const int TEXT_SCAN_MAX_SIZE = 10 * 1024 * 1024;
 
   /**
    * Maximum length of the alternative text, in characters.
@@ -135,18 +299,19 @@ class RemoteFileImporter implements ResetInterface
   }
 
   /**
-   * Downloads the picture of an HTTPS address and stores it in a file field of the entity, with its alternative text.
+   * Downloads the file of an HTTPS address and stores it in a file field of the entity, with its alternative text.
    *
    * @param FileInterface<T> $object
    * @param string           $fieldname Name of the file field (FieldFileMapping)
-   * @param string           $url       Public HTTPS address of the picture
-   * @param string|null      $alt       Alternative text, required when the field declares an altField
+   * @param string           $url       Public HTTPS address of the file
+   * @param string|null      $alt       Alternative text, written in the altField of the field: required for a
+   *                                    picture, optional for another file
    *
    * @return string Stored name of the file (value of the field)
    *
    * @throws RemoteFileImportException when the import is refused: unknown field, language without translation,
-   *                                   alternative text, address, network, duration, size, type, dimensions, or a
-   *                                   picture that cannot be processed
+   *                                   alternative text, address, network, duration, size, type (not accepted by the
+   *                                   field, or always refused), dimensions, or a file that cannot be stored
    * @throws \RuntimeException         when the temporary file cannot be created
    * @throws \Exception
    */
@@ -160,10 +325,11 @@ class RemoteFileImporter implements ResetInterface
       $acceptedMimeTypes = $this->acceptedMimeTypes($fieldFileMapping);
       if (!$acceptedMimeTypes)
       {
-        throw new RemoteFileImportException(RemoteFileImportException::NO_ACCEPTED_TYPE, ['%field%' => $fieldname, '%accepted%' => $this->mimeTypesLabel(self::ACCEPTED_MIME_TYPES)]);
+        throw new RemoteFileImportException(RemoteFileImportException::NO_ACCEPTED_TYPE, ['%field%' => $fieldname, '%accepted%' => $this->mimeTypesLabel($fieldFileMapping->uploadParameters->mimeTypes)]);
       }
       $altField = $fieldFileMapping->uploadParameters->altField;
-      $alt = $altField ? $this->cleanAlt($alt, $fieldname) : null;
+      // required for a picture: refused before the download when the field accepts pictures only, after it otherwise
+      $alt = $altField ? $this->cleanAlt($alt, $fieldname, $this->acceptsPicturesOnly($acceptedMimeTypes)) : null;
       $url = $this->checkUrl($url);
       try
       {
@@ -179,12 +345,20 @@ class RemoteFileImporter implements ResetInterface
       {
         throw new \RuntimeException('The temporary file of the remote import cannot be created.');
       }
-      $this->download($url, $temporaryPath, $this->maxSize($fieldFileMapping));
+      $this->download($url, $temporaryPath, $this->maxSize($fieldFileMapping), $acceptedMimeTypes);
       $mimeType = $this->checkMimeType($temporaryPath, $acceptedMimeTypes);
-      $size = @getimagesize($temporaryPath);
-      if (!\is_array($size) || $size[0] <= 0 || $size[1] <= 0)
+      $isPicture = \in_array($mimeType, self::ACCEPTED_MIME_TYPES, true);
+      if ($isPicture && $altField && null === $alt)
       {
-        throw new RemoteFileImportException(RemoteFileImportException::INVALID_IMAGE);
+        throw new RemoteFileImportException(RemoteFileImportException::ALT_REQUIRED, ['%field%' => $fieldname]);
+      }
+      if ($isPicture)
+      {
+        $size = @getimagesize($temporaryPath);
+        if (!\is_array($size) || $size[0] <= 0 || $size[1] <= 0)
+        {
+          throw new RemoteFileImportException(RemoteFileImportException::INVALID_IMAGE);
+        }
       }
 
       try
@@ -199,9 +373,9 @@ class RemoteFileImporter implements ResetInterface
       }
       catch (\Throwable $exception)
       {
-        throw new RemoteFileImportException(RemoteFileImportException::INVALID_IMAGE, [], $exception);
+        throw new RemoteFileImportException($isPicture ? RemoteFileImportException::INVALID_IMAGE : RemoteFileImportException::INVALID_FILE, [], $exception);
       }
-      if ($altField)
+      if ($altField && null !== $alt)
       {
         $fieldFileMapping->setObjectValue($object, $altField, $alt);
       }
@@ -230,8 +404,9 @@ class RemoteFileImporter implements ResetInterface
   }
 
   /**
-   * Types that a field accepts by import: ACCEPTED_MIME_TYPES, restricted to the MIME types of the field when it
-   * declares some ("image/jpg" read as "image/jpeg", "image/*" and "*\/*" accepted).
+   * Types that a field accepts by import: its MIME types (lowercase, "image/jpg" read as "image/jpeg", "type/*" and
+   * "*\/*" kept as patterns), DEFAULT_MIME_TYPES when it declares none. The types always refused and the pictures that
+   * are not in ACCEPTED_MIME_TYPES are removed: an empty list means that the field accepts nothing that can be imported.
    *
    * @param FieldFileMapping<T> $fieldFileMapping
    *
@@ -239,18 +414,95 @@ class RemoteFileImporter implements ResetInterface
    */
   public function acceptedMimeTypes(FieldFileMapping $fieldFileMapping): array
   {
-    $fieldMimeTypes = [];
+    if (!$fieldFileMapping->uploadParameters->mimeTypes)
+    {
+      return self::DEFAULT_MIME_TYPES;
+    }
+    $accepted = [];
     foreach ($fieldFileMapping->uploadParameters->mimeTypes as $mimeType)
     {
       $mimeType = strtolower(trim($mimeType));
-      $fieldMimeTypes[] = self::MIME_TYPE_ALIASES[$mimeType] ?? $mimeType;
-    }
-    if (!$fieldMimeTypes || \in_array('*/*', $fieldMimeTypes, true) || \in_array('image/*', $fieldMimeTypes, true))
-    {
-      return self::ACCEPTED_MIME_TYPES;
+      $mimeType = self::MIME_TYPE_ALIASES[$mimeType] ?? $mimeType;
+      if ('' === $mimeType || $this->isRefused($mimeType) || (str_starts_with($mimeType, 'image/') && 'image/*' !== $mimeType && !\in_array($mimeType, self::ACCEPTED_MIME_TYPES, true)))
+      {
+        continue;
+      }
+      $accepted[] = $mimeType;
     }
 
-    return array_values(array_intersect(self::ACCEPTED_MIME_TYPES, $fieldMimeTypes));
+    return array_values(array_unique($accepted));
+  }
+
+  /**
+   * Whether a type matches the accepted types: the same type, "type/*" for every subtype of a type (as the File
+   * constraint of the administration), "*\/*" for every type.
+   *
+   * @param string       $mimeType
+   * @param list<string> $acceptedMimeTypes
+   *
+   * @return bool
+   */
+  public function isAccepted(string $mimeType, array $acceptedMimeTypes): bool
+  {
+    foreach ($acceptedMimeTypes as $acceptedMimeType)
+    {
+      if ('*/*' === $acceptedMimeType || $acceptedMimeType === $mimeType)
+      {
+        return true;
+      }
+      if (str_ends_with($acceptedMimeType, '/*') && strstr($mimeType, '/', true) === strstr($acceptedMimeType, '/', true))
+      {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Whether the accepted types are pictures only (ACCEPTED_MIME_TYPES, "image/*"): the alternative text of a field
+   * that declares an altField is then required before the download.
+   *
+   * @param list<string> $acceptedMimeTypes
+   *
+   * @return bool
+   */
+  protected function acceptsPicturesOnly(array $acceptedMimeTypes): bool
+  {
+    foreach ($acceptedMimeTypes as $mimeType)
+    {
+      if ('image/*' !== $mimeType && !\in_array($mimeType, self::ACCEPTED_MIME_TYPES, true))
+      {
+        return false;
+      }
+    }
+
+    return [] !== $acceptedMimeTypes;
+  }
+
+  /**
+   * Whether a type is always refused (REFUSED_MIME_TYPES, REFUSED_MIME_TYPE_PATTERNS).
+   *
+   * @param string $mimeType
+   *
+   * @return bool
+   */
+  public function isRefused(string $mimeType): bool
+  {
+    $mimeType = strtolower(trim($mimeType));
+    if (\in_array($mimeType, self::REFUSED_MIME_TYPES, true))
+    {
+      return true;
+    }
+    foreach (self::REFUSED_MIME_TYPE_PATTERNS as $pattern)
+    {
+      if (preg_match($pattern, $mimeType))
+      {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /**
@@ -283,12 +535,14 @@ class RemoteFileImporter implements ResetInterface
    *
    * @param string|null $alt
    * @param string      $fieldname
+   * @param bool        $required  False when the file may not be a picture: an empty text gives null
    *
-   * @return string
+   * @return string|null
    *
-   * @throws RemoteFileImportException when the text is missing, is not valid UTF-8 or is longer than ALT_MAX_LENGTH
+   * @throws RemoteFileImportException when the text is missing (required), is not valid UTF-8 or is longer than
+   *                                   ALT_MAX_LENGTH
    */
-  protected function cleanAlt(?string $alt, string $fieldname): string
+  protected function cleanAlt(?string $alt, string $fieldname, bool $required = true): ?string
   {
     $cleaned = preg_replace(['/[\p{Cc}\p{Cf}]+/u', '/\s+/u'], ' ', $alt ?? '');
     if (null === $cleaned)
@@ -298,6 +552,10 @@ class RemoteFileImporter implements ResetInterface
     $cleaned = trim($cleaned);
     if ('' === $cleaned)
     {
+      if (!$required)
+      {
+        return null;
+      }
       throw new RemoteFileImportException(RemoteFileImportException::ALT_REQUIRED, ['%field%' => $fieldname]);
     }
     if (mb_strlen($cleaned) > self::ALT_MAX_LENGTH)
@@ -381,9 +639,10 @@ class RemoteFileImporter implements ResetInterface
    * deadline (3 times the timeout) bounds the whole download: each request receives the remaining time as
    * max_duration. The DNS resolution made by NoPrivateNetworkHttpClient before each request is not bounded by it.
    *
-   * @param string $url
-   * @param string $path    Local file, overwritten
-   * @param int    $maxSize In bytes
+   * @param string       $url
+   * @param string       $path              Local file, overwritten
+   * @param int          $maxSize           In bytes
+   * @param list<string> $acceptedMimeTypes Sent in the Accept header
    *
    * @return void
    *
@@ -391,14 +650,14 @@ class RemoteFileImporter implements ResetInterface
    *                                   passed, or when the file is too large or empty
    * @throws \RuntimeException         when the local file cannot be written
    */
-  protected function download(string $url, string $path, int $maxSize): void
+  protected function download(string $url, string $path, int $maxSize, array $acceptedMimeTypes = self::ACCEPTED_MIME_TYPES): void
   {
     $client = $this->client();
     $deadline = microtime(true) + $this->maxDuration();
     $options = [
       'max_redirects' => 0,
       'timeout' => $this->timeout,
-      'headers' => ['Accept' => implode(', ', self::ACCEPTED_MIME_TYPES)],
+      'headers' => ['Accept' => implode(', ', $acceptedMimeTypes)],
     ];
     try
     {
@@ -506,28 +765,100 @@ class RemoteFileImporter implements ResetInterface
   }
 
   /**
-   * The type read from the content of the file, one of the accepted ones.
+   * The type read from the content of the file (as the File constraint of the administration: MimeTypes, fileinfo),
+   * one of the accepted ones.
    *
    * @param string       $path
    * @param list<string> $acceptedMimeTypes
    *
    * @return string
    *
-   * @throws RemoteFileImportException when the file is an SVG or its type is not accepted
+   * @throws RemoteFileImportException when the file is an SVG, a type always refused, a polyglot, a picture that is not
+   *                                   JPEG, PNG, WebP or GIF, a type whose extension is refused (REFUSED_EXTENSIONS),
+   *                                   not accepted by the field or without extension
    */
   protected function checkMimeType(string $path, array $acceptedMimeTypes): string
   {
-    $mimeType = new FileinfoMimeTypeGuesser()->guessMimeType($path) ?? 'application/octet-stream';
+    $mimeType = strtolower(trim(explode(';', MimeTypes::getDefault()->guessMimeType($path) ?? 'application/octet-stream')[0]));
     if (str_starts_with($mimeType, 'image/svg'))
     {
       throw new RemoteFileImportException(RemoteFileImportException::SVG);
     }
-    if (!\in_array($mimeType, $acceptedMimeTypes, true))
+    if ($this->isRefused($mimeType))
+    {
+      throw new RemoteFileImportException(RemoteFileImportException::REFUSED_TYPE, ['%mimeType%' => $mimeType]);
+    }
+    $isPicture = str_starts_with($mimeType, 'image/');
+    if ($isPicture && !\in_array($mimeType, self::ACCEPTED_MIME_TYPES, true))
+    {
+      throw new RemoteFileImportException(RemoteFileImportException::MIME_TYPE, ['%mimeType%' => $mimeType, '%accepted%' => $this->mimeTypesLabel($acceptedMimeTypes)]);
+    }
+    if (!$isPicture && $this->isPolyglot($path, $mimeType))
+    {
+      throw new RemoteFileImportException(RemoteFileImportException::REFUSED_TYPE, ['%mimeType%' => $mimeType]);
+    }
+    // the extension given by FileUploader (UploadedFile::guessExtension(): the first one of the type read)
+    $extension = MimeTypes::getDefault()->getExtensions($mimeType)[0] ?? null;
+    if (null !== $extension && \in_array(strtolower($extension), self::REFUSED_EXTENSIONS, true))
+    {
+      throw new RemoteFileImportException(RemoteFileImportException::REFUSED_TYPE, ['%mimeType%' => $mimeType]);
+    }
+    if (!$this->isAccepted($mimeType, $acceptedMimeTypes) || null === $extension)
     {
       throw new RemoteFileImportException(RemoteFileImportException::MIME_TYPE, ['%mimeType%' => $mimeType, '%accepted%' => $this->mimeTypesLabel($acceptedMimeTypes)]);
     }
 
     return $mimeType;
+  }
+
+  /**
+   * Whether a file holds a script, a web page or the signature of a program: REFUSED_SIGNATURES (and Flash, WebAssembly)
+   * at the very start, REFUSED_BEGINNINGS at the start (after spaces and a byte order mark), REFUSED_MARKERS in the
+   * first POLYGLOT_HEAD bytes (with POLYGLOT_OVERLAP more), or in the whole file for a text (TEXT_MIME_TYPES, at most
+   * TEXT_SCAN_MAX_SIZE bytes).
+   *
+   * @param string $path
+   * @param string $mimeType Type read from the content
+   *
+   * @return bool
+   */
+  protected function isPolyglot(string $path, string $mimeType = ''): bool
+  {
+    $length = \in_array($mimeType, self::TEXT_MIME_TYPES, true) ? self::TEXT_SCAN_MAX_SIZE : self::POLYGLOT_HEAD + self::POLYGLOT_OVERLAP;
+    $content = file_get_contents($path, false, null, 0, $length);
+    if (false === $content)
+    {
+      return true;
+    }
+    foreach (self::REFUSED_SIGNATURES as $signature)
+    {
+      if (str_starts_with($content, $signature))
+      {
+        return true;
+      }
+    }
+    // Flash (FWS, CWS, ZWS and a version byte), WebAssembly
+    if (preg_match('/^[FCZ]WS[\x01-\x2f]/', $content) || str_starts_with($content, "\0asm"))
+    {
+      return true;
+    }
+    $start = ltrim(str_starts_with($content, "\xEF\xBB\xBF") ? substr($content, 3) : $content);
+    foreach (self::REFUSED_BEGINNINGS as $beginning)
+    {
+      if (0 === strncasecmp($start, $beginning, \strlen($beginning)))
+      {
+        return true;
+      }
+    }
+    foreach (self::REFUSED_MARKERS as $marker)
+    {
+      if (false !== stripos($content, $marker))
+      {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /**
@@ -545,11 +876,11 @@ class RemoteFileImporter implements ResetInterface
     $name = trim($this->slugger->slug($name)->lower()->truncate(100)->toString(), '-');
     $extension = MimeTypes::getDefault()->getExtensions($mimeType)[0] ?? 'bin';
 
-    return ('' !== $name ? $name : 'image').'.'.$extension;
+    return ('' !== $name ? $name : (str_starts_with($mimeType, 'image/') ? 'image' : 'file')).'.'.$extension;
   }
 
   /**
-   * @param list<string> $mimeTypes
+   * @param array<int, string> $mimeTypes
    *
    * @return string
    */

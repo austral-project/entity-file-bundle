@@ -79,7 +79,7 @@ use Austral\EntityFileBundle\Attribute as AustralFile;
 protected ?string $image = null;
 ```
 
-`Croppers` accepts the names of the croppers defined in the configuration, as in 3.1, or `Cropper` objects: `new AustralFile\Cropper(name: 'favicon', picto: 'austral-picto-globe', ratio: '1/1')`.
+`Croppers` accepts the names of the croppers defined in the configuration, as in 3.1, or `Cropper` objects: `new AustralFile\Cropper(name: 'favicon', picto: 'austral-picto/globe', ratio: '1/1')`.
 
 ### Listeners moved to `src/Bridge/`
 
@@ -175,6 +175,30 @@ A class of yours that extends one of these classes must call the new constructor
 
 `DoctrineListener` no longer implements `Doctrine\Common\EventSubscriber`: it is registered with a `doctrine.event_listener` tag on `preRemove`, on every connection (in 3.1, only on the `default` connection). `preRemove()` receives a `Doctrine\ORM\Event\PreRemoveEventArgs` instead of `Doctrine\ORM\Event\LifecycleEventArgs`, and `getSubscribedEvents()`, `getEventAdapter()` and `getNamespace()` are removed. A class of yours that extends the listener must update the signature of `preRemove()`.
 
+### Files deleted after the flush
+
+The former file of a field, with its WebP copy, its croppings and its thumbnails, is deleted after the flush that saves
+the new value, no longer when the new file is uploaded: an upload or a deletion asked by the form, an import with
+`RemoteFileImporter`, and the removal of an entity (no longer in `preRemove`). Until the flush, both files are on the
+disk. A new file whose value is never saved (failed flush, entity never flushed) is removed at the end of the request or
+of the command, or between two messages of a worker. A flush that fails or is rolled back no longer leaves the database
+pointing to a deleted file.
+
+A flush made inside a transaction (`wrapInTransaction()`, `beginTransaction()`, the `doctrine_transaction` middleware of
+Messenger) deletes nothing: at the end of the request, of the command or of the message, the row is read again in the
+database, outside of any transaction, and the files are deleted only when the database no longer points to them. When
+it cannot be read (transaction still open, connection lost), nothing is deleted and a warning is logged.
+
+- Flush the entity manager that manages the entity: a file stored by a command and never flushed is removed at the end
+  of the command.
+- A code that reads the disk between the upload and the flush (to check that the former file is gone) must do it after
+  the flush.
+- `FileUploader::deleteFileByFieldname()` and `deleteThumbnails()` still delete at once. The protected
+  `FileUploader::removeFile()` is removed.
+- With `messenger:consume --no-reset`, the files waiting for a check stay in memory until the worker stops.
+- A class that extends `FileUploader` or `DoctrineListener` and calls its constructor can pass the registry
+  (`austral.entity_file.pending_files`) as the last argument; without it, the files are deleted at once as before.
+
 ### Cropper trait for translated entities
 
 `EntityTranslateMasterFileCropperTrait` of entity-translate-bundle is replaced by a trait of entity-file-bundle:
@@ -205,6 +229,18 @@ Remove the keys `uploads.<rule>.croppers` and `uploads.<rule>.size.min`: they ha
 them ("Unrecognized option"). The croppers of a field are given by the attribute `#[AustralFile\Croppers]`.
 
 The messages `uploads.<rule>.errors.maxSize` and `errors.mimeTypes` are now used: check them if you had set them.
+
+### Croppers
+
+- The pictos of the default croppers are names of the design system of Austral 4: `austral-picto/monitor`,
+  `austral-picto/pad`, `austral-picto/smartphone`. Rename the pictos of your croppers in
+  `config/packages/austral_entity_file.yaml` and in `#[AustralFile\Cropper(…, picto: …)]` (`austral-picto-monitor`
+  becomes `austral-picto/monitor`).
+- The name of a cropper is translated by the modal of the upload with the key `cropper.<name>.name` (domain
+  `austral`): add it to your translations for your own croppers.
+- The cropping is made in the modal of the upload field (design-bundle), without rotation nor mirror (never applied in
+  3.1). A new picture removes the croppings of the field made on the former one, except those made on the new picture
+  before the save.
 
 ### Twig functions
 

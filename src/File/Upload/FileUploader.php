@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Austral\EntityFileBundle\File\Upload;
 
 use Austral\Contracts\Entity\EntityInterface;
+use Austral\Contracts\File\CropperInterface;
 use Austral\Contracts\File\FileInterface;
 use Austral\Contracts\Translate\TranslateChildInterface;
 use Austral\Contracts\Translate\TranslateMasterInterface;
@@ -68,6 +69,8 @@ class FileUploader
    * @param CropperConfiguration     $cropperConfiguration
    * @param Image<T>                 $image
    * @param TranslatorInterface|null $translator           Translates the error of a required file
+   * @param PendingFileRegistry|null $pendingFiles         Deletes a replaced file after the save of its entity; without
+   *                                                       it, the replaced file is deleted at once
    */
   public function __construct(
     protected Mapping $mapping,
@@ -75,6 +78,7 @@ class FileUploader
     protected CropperConfiguration $cropperConfiguration,
     protected Image $image,
     protected ?TranslatorInterface $translator = null,
+    protected ?PendingFileRegistry $pendingFiles = null,
   ) {
     $this->filesystem = new Filesystem();
     $this->slugger = new AsciiSlugger();
@@ -194,8 +198,8 @@ class FileUploader
       {
         if ($object->getDeleteFiles()[$fieldFileMapping->getFieldname()] && !$fieldFileMapping->uploadParameters->isRequired)
         {
-          $this->deleteFileByFieldname($fieldFileMapping, $object)
-            ->deleteThumbnails($fieldFileMapping, $object);
+          // the file, its WebP copy, its croppings and its thumbnails are deleted after the save of the entity
+          $this->replaceFile($fieldFileMapping, $object);
         }
       }
     }
@@ -300,6 +304,10 @@ class FileUploader
   }
 
   /**
+   * Stores a sent file in the field. The former file, its WebP copy, its croppings and its thumbnails are deleted after
+   * the save of the entity (PendingFileRegistry), and the new file is removed if the entity is never saved. The data of
+   * the croppings made on the former picture are removed (resetCroppings()).
+   *
    * @param FieldFileMapping<T> $fieldFileMapping
    * @param FileInterface<T>    $object
    * @param UploadedFile        $uploadedFile
@@ -341,10 +349,97 @@ class FileUploader
 
       throw $exception;
     }
-    $this->deleteFileByFieldname($fieldFileMapping, $object, $uploadsPath)->deleteThumbnails($fieldFileMapping, $object);
-    $fieldFileMapping->setObjectValue($object, null, $filename);
+    $this->replaceFile($fieldFileMapping, $object, $filename, $filePath, $uploadsPath);
+    $this->resetCroppings($fieldFileMapping, $object);
 
     return $this;
+  }
+
+  /**
+   * The croppings of the field made on its former picture are removed: only those made on the new file are kept, the
+   * ones to generate (generateCropperByKey, sent by the form with the file).
+   *
+   * @param FieldFileMapping<T> $fieldFileMapping
+   * @param FileInterface<T>    $object
+   *
+   * @return void
+   */
+  protected function resetCroppings(FieldFileMapping $fieldFileMapping, FileInterface $object): void
+  {
+    $fieldname = $fieldFileMapping->getFieldname();
+    if (!$object instanceof CropperInterface || null === $fieldname)
+    {
+      return;
+    }
+    $cropperData = $object->getCropperData();
+    if (!\array_key_exists($fieldname, $cropperData))
+    {
+      return;
+    }
+    $generated = $object->getGenerateCropperByKey()[$fieldname] ?? [];
+    $kept = \is_array($cropperData[$fieldname]) && \is_array($generated) ? array_intersect_key($cropperData[$fieldname], $generated) : [];
+    if ($kept)
+    {
+      $cropperData[$fieldname] = $kept;
+    }
+    else
+    {
+      unset($cropperData[$fieldname]);
+    }
+    $object->setCropperData($cropperData);
+  }
+
+  /**
+   * Replaces the file of a field by a new one, or deletes it (filename null). The former file, its WebP copy, its
+   * croppings and its thumbnails are deleted after the save of the entity when the registry of pending files is set,
+   * at once otherwise. A file used by another translation is kept.
+   *
+   * @param FieldFileMapping<T> $fieldFileMapping
+   * @param EntityInterface<T>  $object           Entity (its current translation for a translated field) or translation
+   * @param string|null         $filename         Stored name of the new file, null to delete the file
+   * @param string|null         $filePath         Path of the new file
+   * @param string|null         $uploadsPath
+   *
+   * @return void
+   *
+   * @throws \Exception
+   */
+  protected function replaceFile(FieldFileMapping $fieldFileMapping, EntityInterface $object, ?string $filename = null, ?string $filePath = null, ?string $uploadsPath = null): void
+  {
+    $replacedValue = $fieldFileMapping->getObjectValue($object);
+    $removals = [...$this->detachFile($fieldFileMapping, $object, $uploadsPath), ...$this->thumbnailPaths($fieldFileMapping, $object)];
+    if (null !== $filename)
+    {
+      $fieldFileMapping->setObjectValue($object, null, $filename);
+    }
+    $fieldname = $fieldFileMapping->getFieldname();
+    if (null === $this->pendingFiles || null === $fieldname)
+    {
+      $this->removePaths($removals);
+
+      return;
+    }
+    // the value read again: a setter of the application may change it
+    $value = $fieldFileMapping->getObjectValue($object);
+    $this->pendingFiles->replace($this->valueHolder($fieldFileMapping, $object), $fieldname, \is_string($value) ? $value : null, $filePath, $removals, \is_string($replacedValue) ? $replacedValue : null);
+  }
+
+  /**
+   * The object that stores the value of the field: the current translation of the entity for a translated field.
+   *
+   * @param FieldFileMapping<T> $fieldFileMapping
+   * @param EntityInterface<T>  $object
+   *
+   * @return object
+   */
+  protected function valueHolder(FieldFileMapping $fieldFileMapping, EntityInterface $object): object
+  {
+    if ($object instanceof TranslateMasterInterface && $fieldFileMapping->isTranslated() && ($translate = $object->getTranslateCurrent()))
+    {
+      return $translate;
+    }
+
+    return $object;
   }
 
   /**
@@ -375,7 +470,8 @@ class FileUploader
 
   /**
    * Deletes the file of a field, its webp copy and its croppings, and empties the field. The file is kept when another
-   * translation of the entity uses it, or when the value points outside of the folder of the field.
+   * translation of the entity uses it, or when the value points outside of the folder of the field. The deletion is
+   * immediate: FileUploader::uploadFile() and the deletion asked by the form wait for the save of the entity.
    *
    * @param FieldFileMapping<T> $fieldFileMapping
    * @param EntityInterface<T>  $object           Entity (its current translation for a translated field) or translation
@@ -387,6 +483,26 @@ class FileUploader
    */
   public function deleteFileByFieldname(FieldFileMapping $fieldFileMapping, EntityInterface $object, ?string $uploadsPath = null): self
   {
+    $this->removePaths($this->detachFile($fieldFileMapping, $object, $uploadsPath));
+
+    return $this;
+  }
+
+  /**
+   * Empties the field and returns the paths of its file, its webp copy and its croppings, without deleting them. No
+   * path when another translation of the entity uses the file, or when the value points outside of the folder of the
+   * field.
+   *
+   * @param FieldFileMapping<T> $fieldFileMapping
+   * @param EntityInterface<T>  $object           Entity (its current translation for a translated field) or translation
+   * @param string|null         $uploadsPath
+   *
+   * @return list<string>
+   *
+   * @throws \Exception
+   */
+  public function detachFile(FieldFileMapping $fieldFileMapping, EntityInterface $object, ?string $uploadsPath = null): array
+  {
     if (!$uploadsPath)
     {
       $uploadsPath = AustralTools::join(
@@ -395,57 +511,54 @@ class FileUploader
       );
     }
 
-    if ($value = $fieldFileMapping->getObjectValue($object))
+    $value = $fieldFileMapping->getObjectValue($object);
+    if (!$value)
     {
-      if ($this->isUsedByAnotherTranslation($fieldFileMapping, $object, $value))
-      {
-        $fieldFileMapping->setObjectValue($object, null);
-
-        return $this;
-      }
-      $oldFilePath = AustralTools::join($uploadsPath, $value);
-      if (!FieldFileMapping::isPathInside($oldFilePath, $uploadsPath))
-      {
-        $fieldFileMapping->setObjectValue($object, null);
-
-        return $this;
-      }
-      $this->removeFile($oldFilePath, $uploadsPath);
-      $oldFilename = pathinfo($oldFilePath, PATHINFO_FILENAME);
-      $this->removeFile(AustralTools::join($uploadsPath, "{$oldFilename}.webp"), $uploadsPath);
-      // the croppers of the field, and those of the cropping data (the configuration may have changed)
-      $cropperKeys = array_keys($fieldFileMapping->croppers->croppers ?? []);
-      if (method_exists($object, 'getCropperDataByFilename'))
-      {
-        $cropperKeys = array_unique([...$cropperKeys, ...array_keys($object->getCropperDataByFilename($fieldFileMapping->getFieldname()))]);
-      }
-      $fieldFileMapping->setObjectValue($object, null);
-
-      $extension = pathinfo($oldFilePath, PATHINFO_EXTENSION);
-      foreach ($cropperKeys as $cropperKey)
-      {
-        $this->removeFile(AustralTools::join($uploadsPath, "{$oldFilename}__CROP__{$cropperKey}.{$extension}"), $uploadsPath);
-        $this->removeFile(AustralTools::join($uploadsPath, "{$oldFilename}__CROP__{$cropperKey}.webp"), $uploadsPath);
-      }
+      return [];
+    }
+    $fieldFileMapping->setObjectValue($object, null);
+    if ($this->isUsedByAnotherTranslation($fieldFileMapping, $object, $value))
+    {
+      return [];
+    }
+    $oldFilePath = AustralTools::join($uploadsPath, $value);
+    if (!FieldFileMapping::isPathInside($oldFilePath, $uploadsPath))
+    {
+      return [];
+    }
+    $oldFilename = pathinfo($oldFilePath, PATHINFO_FILENAME);
+    $paths = [$oldFilePath, AustralTools::join($uploadsPath, "{$oldFilename}.webp")];
+    // the croppers of the field, and those of the cropping data (the configuration may have changed)
+    $cropperKeys = array_keys($fieldFileMapping->croppers->croppers ?? []);
+    if (method_exists($object, 'getCropperDataByFilename'))
+    {
+      $cropperKeys = array_unique([...$cropperKeys, ...array_keys($object->getCropperDataByFilename($fieldFileMapping->getFieldname()))]);
+    }
+    $extension = pathinfo($oldFilePath, PATHINFO_EXTENSION);
+    foreach ($cropperKeys as $cropperKey)
+    {
+      $paths[] = AustralTools::join($uploadsPath, "{$oldFilename}__CROP__{$cropperKey}.{$extension}");
+      $paths[] = AustralTools::join($uploadsPath, "{$oldFilename}__CROP__{$cropperKey}.webp");
     }
 
-    return $this;
+    return array_values(array_filter($paths, static fn (string $path): bool => is_file($path) && FieldFileMapping::isPathInside($path, $uploadsPath)));
   }
 
   /**
-   * removeFile
-   * Removes a file of a folder: nothing is removed outside of it.
+   * Removes files and folders.
    *
-   * @param string $filePath
-   * @param string $directory
+   * @param list<string> $paths
    *
    * @return void
    */
-  protected function removeFile(string $filePath, string $directory): void
+  protected function removePaths(array $paths): void
   {
-    if (file_exists($filePath) && is_file($filePath) && FieldFileMapping::isPathInside($filePath, $directory))
+    foreach ($paths as $path)
     {
-      $this->filesystem->remove($filePath);
+      if (file_exists($path))
+      {
+        $this->filesystem->remove($path);
+      }
     }
   }
 
@@ -479,7 +592,8 @@ class FileUploader
 
   /**
    * Deletes the thumbnails of a field. For a translated field: those of the language shown, and those of the former
-   * folder without language. A sub-folder that is not inside the folder of the thumbnails of the field is ignored.
+   * folder without language. A sub-folder that is not inside the folder of the thumbnails of the field, or a folder
+   * of the entity that is not inside the folder of the thumbnails, is ignored.
    *
    * @param FieldFileMapping<T> $fieldFileMapping
    * @param EntityInterface<T>  $object           Entity (its current translation for a translated field) or translation
@@ -489,6 +603,24 @@ class FileUploader
    */
   public function deleteThumbnails(FieldFileMapping $fieldFileMapping, EntityInterface $object, ?string $subDir = null): self
   {
+    $this->removePaths($this->thumbnailPaths($fieldFileMapping, $object, $subDir));
+
+    return $this;
+  }
+
+  /**
+   * The folders (and webp files) of the thumbnails of a field, without deleting them: those deleted by
+   * FileUploader::deleteThumbnails().
+   *
+   * @param FieldFileMapping<T> $fieldFileMapping
+   * @param EntityInterface<T>  $object           Entity (its current translation for a translated field) or translation
+   * @param string|null         $subDir
+   *
+   * @return list<string>
+   */
+  public function thumbnailPaths(FieldFileMapping $fieldFileMapping, EntityInterface $object, ?string $subDir = null): array
+  {
+    $paths = [];
     foreach (array_unique([ObjectIdentifier::build($fieldFileMapping, $object), ObjectIdentifier::id($object)]) as $identifier)
     {
       $thumbnailPath = AustralTools::join(
@@ -500,23 +632,20 @@ class FileUploader
       {
         $fieldThumbnailPath = $thumbnailPath;
         $thumbnailPath = AustralTools::join($fieldThumbnailPath, $subDir);
-        if (!FieldFileMapping::isPathInside($thumbnailPath, $fieldThumbnailPath))
+        if (!FieldFileMapping::isPathInside($fieldThumbnailPath, $fieldFileMapping->path->thumbnail) || !FieldFileMapping::isPathInside($thumbnailPath, $fieldThumbnailPath))
         {
           continue;
         }
       }
-      if (file_exists($thumbnailPath))
+      elseif (!FieldFileMapping::isPathInside($thumbnailPath, $fieldFileMapping->path->thumbnail))
       {
-        $this->filesystem->remove($thumbnailPath);
+        continue;
       }
+      $paths[] = $thumbnailPath;
       $thumbnailPathByFieldname = pathinfo($thumbnailPath, PATHINFO_FILENAME);
-      $thumbnailPathByFieldnameWebp = AustralTools::join($thumbnailPath, "{$thumbnailPathByFieldname}.webp");
-      if (file_exists($thumbnailPathByFieldnameWebp) && is_file($thumbnailPathByFieldnameWebp))
-      {
-        $this->filesystem->remove($thumbnailPathByFieldnameWebp);
-      }
+      $paths[] = AustralTools::join($thumbnailPath, "{$thumbnailPathByFieldname}.webp");
     }
 
-    return $this;
+    return $paths;
   }
 }

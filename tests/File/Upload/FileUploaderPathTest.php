@@ -179,6 +179,35 @@ final class FileUploaderPathTest extends TestCase
   }
 
   /**
+   * @return iterable<string, array{string, string|null}>
+   */
+  public static function outsideIdentifiers(): iterable
+  {
+    yield 'the parent folder' => ['..', null];
+    yield 'another folder' => ['../../uploads', null];
+    yield 'the parent folder, with a sub-folder' => ['..', 'desktop'];
+    yield 'another folder, with a sub-folder' => ['../../uploads', 'desktop'];
+  }
+
+  /**
+   * An identifier that leaves the folder of the thumbnails gives no path, with or without sub-folder.
+   *
+   * @param string      $id
+   * @param string|null $subDir
+   *
+   * @return void
+   */
+  #[DataProvider('outsideIdentifiers')]
+  public function testThumbnailPathsStayInTheFolderOfTheThumbnails(string $id, ?string $subDir): void
+  {
+    $this->object->setId($id);
+
+    self::assertSame([], $this->uploader->thumbnailPaths($this->fieldFileMapping, $this->object, $subDir));
+    $this->uploader->deleteThumbnails($this->fieldFileMapping, $this->object, $subDir);
+    $this->assertFilesKept();
+  }
+
+  /**
    * The value is emptied, the file that it points to is kept.
    *
    * @return void

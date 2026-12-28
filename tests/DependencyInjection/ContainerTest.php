@@ -24,6 +24,7 @@ use Austral\EntityFileBundle\File\Download\FileDownloader;
 use Austral\EntityFileBundle\File\Image\Image;
 use Austral\EntityFileBundle\File\Import\RemoteFileImporter;
 use Austral\EntityFileBundle\File\Upload\FileUploader;
+use Austral\EntityFileBundle\File\Upload\PendingFileRegistry;
 use Austral\EntityFileBundle\Listener\DoctrineListener;
 use Austral\EntityFileBundle\Security\PrivateFileVoter;
 use Austral\EntityFileBundle\TwigExtension\MediaTwig;
@@ -354,14 +355,50 @@ final class ContainerTest extends TestCase
   }
 
   /**
-   * A Doctrine event listener (not a subscriber), on every connection.
+   * A Doctrine event listener (not a subscriber), on every connection: removal of the files of a removed entity, and
+   * deletion of the waiting files after the flush.
    */
-  public function testTheDoctrineListenerListensToPreRemove(): void
+  public function testTheDoctrineListenerListensToPreRemoveAndToTheFlush(): void
   {
-    $tags = self::loadExtension(withBridges: false)->getDefinition(DoctrineListener::class)->getTag('doctrine.event_listener');
+    $definition = self::loadExtension(withBridges: false)->getDefinition(DoctrineListener::class);
 
-    self::assertSame([['event' => 'preRemove']], $tags);
+    self::assertSame([['event' => 'preRemove'], ['event' => 'onFlush'], ['event' => 'postFlush']], $definition->getTag('doctrine.event_listener'));
+    self::assertSame('austral.entity_file.pending_files', (string) $definition->getArgument('$pendingFiles'));
     self::assertSame([], self::loadExtension(withBridges: false)->findTaggedServiceIds('doctrine.event_subscriber'));
+
+    $listener = $this->compiledContainer(publicServices: true, withBridges: false)->get(DoctrineListener::class);
+    self::assertInstanceOf(DoctrineListener::class, $listener);
+    self::assertInstanceOf(PendingFileRegistry::class, self::propertyValue($listener, 'pendingFiles'));
+  }
+
+  /**
+   * The registry of the files waiting for the save of their entity is shared by the uploader and the Doctrine
+   * listener, and removes the new files never saved at the end of the request or of the command, and between two
+   * messages of a worker. Its alias stays private.
+   */
+  public function testThePendingFilesAreSharedAndReset(): void
+  {
+    $container = self::loadExtension(withBridges: false);
+    $definition = $container->getDefinition(PendingFileRegistry::class);
+
+    self::assertSame([['method' => 'reset']], $definition->getTag('kernel.reset'));
+    self::assertSame(
+      [['event' => 'kernel.terminate', 'method' => 'reset'], ['event' => 'console.terminate', 'method' => 'reset']],
+      $definition->getTag('kernel.event_listener')
+    );
+    self::assertContains(ResetInterface::class, (array) class_implements(PendingFileRegistry::class));
+    $logger = $definition->getArgument('$logger');
+    self::assertInstanceOf(Reference::class, $logger);
+    self::assertSame(ContainerInterface::IGNORE_ON_INVALID_REFERENCE, $logger->getInvalidBehavior());
+    self::assertSame(PendingFileRegistry::class, (string) $container->getAlias('austral.entity_file.pending_files'));
+    self::assertFalse($container->getAlias('austral.entity_file.pending_files')->isPublic());
+    self::assertSame('austral.entity_file.pending_files', (string) $container->getDefinition(FileUploader::class)->getArgument('$pendingFiles'));
+
+    $compiled = $this->compiledContainer(publicServices: true, withBridges: false);
+    $uploader = $compiled->get(FileUploader::class);
+    $listener = $compiled->get(DoctrineListener::class);
+    self::assertSame(self::propertyValue($uploader, 'pendingFiles'), self::propertyValue($listener, 'pendingFiles'));
+    self::assertSame($compiled->get(PendingFileRegistry::class), self::propertyValue($uploader, 'pendingFiles'));
   }
 
   public function testTheTwigExtensionIsTaggedAndDeclaresTheTemplateNames(): void
