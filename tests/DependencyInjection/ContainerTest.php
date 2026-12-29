@@ -23,6 +23,8 @@ use Austral\EntityFileBundle\DependencyInjection\AustralEntityFileExtension;
 use Austral\EntityFileBundle\File\Download\FileDownloader;
 use Austral\EntityFileBundle\File\Image\Image;
 use Austral\EntityFileBundle\File\Import\RemoteFileImporter;
+use Austral\EntityFileBundle\File\Link\Generator;
+use Austral\EntityFileBundle\File\Link\ThumbnailSigner;
 use Austral\EntityFileBundle\File\Upload\FileUploader;
 use Austral\EntityFileBundle\File\Upload\PendingFileRegistry;
 use Austral\EntityFileBundle\Listener\DoctrineListener;
@@ -257,6 +259,27 @@ final class ContainerTest extends TestCase
     self::assertSame('/protected-uploads', self::propertyValue($controller, 'xAccelRedirectPrefix'));
     self::assertTrue(self::propertyValue($controller, 'debug'));
     self::assertSame('ROLE_ADMIN_ACCESS', self::propertyValue($controller, 'accessRole'));
+  }
+
+  /**
+   * The same signer, with the secret of the application, for the generator (signature) and the controller (check).
+   *
+   * @return void
+   */
+  public function testTheThumbnailSignerReceivesTheSecretOfTheApplication(): void
+  {
+    $container = self::loadExtension(withBridges: false);
+    self::assertSame('%kernel.secret%', $container->getDefinition(ThumbnailSigner::class)->getArgument('$secret'));
+    self::assertFalse($container->getDefinition(ThumbnailSigner::class)->isPublic());
+
+    $container = $this->compiledContainer(publicServices: true, withBridges: false);
+    $signer = $container->get(ThumbnailSigner::class);
+    self::assertInstanceOf(ThumbnailSigner::class, $signer);
+    self::assertSame(new ThumbnailSigner('test-secret')->sign('/thumbnail'), $signer->sign('/thumbnail'));
+    foreach ([Generator::class, FileController::class] as $id)
+    {
+      self::assertSame($signer, self::propertyValue($container->get($id), 'thumbnailSigner'), $id);
+    }
   }
 
   /**
@@ -499,6 +522,7 @@ final class ContainerTest extends TestCase
     $container->setParameter('kernel.default_locale', 'en');
     $container->setParameter('kernel.environment', 'test');
     $container->setParameter('kernel.debug', true);
+    $container->setParameter('kernel.secret', 'test-secret');
     $container->setDefinition('event_dispatcher', new Definition(EventDispatcher::class));
     $container->setDefinition('parameter_bag', new Definition(ContainerBag::class, [new Reference('service_container')]));
     $container->setDefinition('austral.entity.mapping', new Definition(Mapping::class)->setSynthetic(true)->setPublic(true));

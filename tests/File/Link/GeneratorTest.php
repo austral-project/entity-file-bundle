@@ -20,13 +20,17 @@ use Austral\EntityFileBundle\Attribute\Croppers;
 use Austral\EntityFileBundle\Attribute\Path;
 use Austral\EntityFileBundle\Attribute\UploadParameters;
 use Austral\EntityFileBundle\File\Link\Generator;
+use Austral\EntityFileBundle\File\Link\ThumbnailSigner;
 use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 use Austral\EntityFileBundle\Tests\Fixtures\CroppedPictureEntity;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Generator\UrlGenerator;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Routing\Loader\YamlFileLoader;
 use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\Route;
@@ -34,7 +38,7 @@ use Symfony\Component\Routing\RouterInterface;
 
 /**
  * URLs of the pictures, with the routes of the bundle: the parameter "v" changes with the file and with its cropping,
- * so that the browsers can keep the pictures for a long time.
+ * so that the browsers can keep the pictures for a long time, and the parameter "sig" signs the path.
  *
  * @author Matthieu Beurel <matthieu@austral.dev>
  */
@@ -175,6 +179,95 @@ final class GeneratorTest extends TestCase
   }
 
   /**
+   * Type of the URL, then the same address as the browser asks it from the page /site/page/article.
+   *
+   * @return iterable<string, array{int, string}>
+   */
+  public static function urlTypes(): iterable
+  {
+    yield 'absolute path' => [UrlGeneratorInterface::ABSOLUTE_PATH, 'https://www.austral.test'];
+    yield 'absolute URL' => [UrlGeneratorInterface::ABSOLUTE_URL, ''];
+    yield 'network path' => [UrlGeneratorInterface::NETWORK_PATH, 'https:'];
+    yield 'relative path' => [UrlGeneratorInterface::RELATIVE_PATH, 'https://www.austral.test/site/page/'];
+  }
+
+  /**
+   * @param int    $urlType
+   * @param string $prefix
+   *
+   * @return void
+   */
+  #[DataProvider('urlTypes')]
+  public function testTheAddressOfEachTypeOfUrlIsSigned(int $urlType, string $prefix): void
+  {
+    $context = new RequestContext('/site', 'GET', 'www.austral.test', 'https', 80, 443, '/page/article');
+    $name = "\u{e9}t\u{e9} \u{e0} 100% (1)+b";
+    touch("{$this->root}/uploads/image/{$name}__UNIQID__a.png");
+
+    foreach (['photo__UNIQID__a.png', "{$name}__UNIQID__a.png"] as $image)
+    {
+      foreach ([[], ['webp' => true], ['urlPath' => 'project_image']] as $params)
+      {
+        $url = (string) $this->generator(signed: true, context: $context)->image($this->object($image), 'image', 'original', 'resize', 300, 200, $params + ['urlType' => $urlType]);
+        $address = str_replace('/site/page/../', '/site/', $prefix.$url);
+
+        self::assertTrue($this->isSigned($address), $address);
+        self::assertFalse($this->isSigned(str_replace('/42', '/43', $address)), 'Another path.');
+        self::assertFalse($this->isSigned((string) strtok($address, '?')), 'Without signature.');
+      }
+    }
+  }
+
+  /**
+   * @return void
+   */
+  public function testTheSignatureIsAddedAfterTheUnchangedAddress(): void
+  {
+    $url = (string) $this->generator()->image($this->object(), 'image', 'original', 'resize', 300, 200);
+    $signedUrl = (string) $this->generator(signed: true)->image($this->object(), 'image', 'original', 'resize', 300, 200);
+
+    self::assertStringStartsWith("{$url}&sig=", $signedUrl);
+    self::assertMatchesRegularExpression('/&sig=[0-9a-f]{32}$/', $signedUrl);
+    self::assertFalse($this->isSigned(str_replace('/300x200/', '/301x200/', $signedUrl)), 'Another size.');
+    self::assertFalse($this->isSigned(str_replace('/original/', '/desktop/', $signedUrl)), 'Another type.');
+    self::assertFalse($this->isSigned(str_replace('/resize-ratio/', '/o-ratio/', $signedUrl)), 'Another mode.');
+  }
+
+  /**
+   * A download renders nothing.
+   *
+   * @return void
+   */
+  public function testTheDownloadUrlIsNotSigned(): void
+  {
+    self::assertSame('/download/picture/42/image/photo.png', $this->generator(signed: true)->download($this->object(), 'image'));
+  }
+
+  /**
+   * @return void
+   */
+  public function testAMissingFileHasNoUrlWithASigner(): void
+  {
+    self::assertNull($this->generator(signed: true)->image($this->object('missing.png'), 'image'));
+  }
+
+  /**
+   * Whether the request of an address, on a site in the folder /site or at the root, has a valid signature.
+   *
+   * @param string $url
+   *
+   * @return bool
+   */
+  private function isSigned(string $url): bool
+  {
+    $server = str_contains($url, '/site/') ? ['SCRIPT_NAME' => '/site/index.php', 'SCRIPT_FILENAME' => '/var/www/site/index.php', 'PHP_SELF' => '/site/index.php'] : [];
+    $request = Request::create($url, server: $server);
+    self::assertSame($server ? '/site' : '', $request->getBaseUrl());
+
+    return new ThumbnailSigner('test-secret')->verify($request->getBaseUrl().$request->getPathInfo(), $request->query->getString(ThumbnailSigner::PARAMETER) ?: null);
+  }
+
+  /**
    * Value of the parameter "v" of the URL of a thumbnail.
    *
    * @param CroppedPictureEntity $object
@@ -210,11 +303,13 @@ final class GeneratorTest extends TestCase
   }
 
   /**
-   * @param bool $withCroppers
+   * @param bool           $withCroppers
+   * @param bool           $signed
+   * @param RequestContext $context
    *
    * @return Generator<object>
    */
-  private function generator(bool $withCroppers = true): Generator
+  private function generator(bool $withCroppers = true, bool $signed = false, RequestContext $context = new RequestContext()): Generator
   {
     $uploadParameters = new UploadParameters('default_image');
     $uploadParameters->keyname = 'image';
@@ -232,11 +327,11 @@ final class GeneratorTest extends TestCase
 
     $routes = new YamlFileLoader(new FileLocator(\dirname(__DIR__, 3).'/config'))->load('routes.yaml');
     $routes->add('project_image', new Route('/{v}/{value}/{id}', ['v' => 'v2']));
-    $urlGenerator = new UrlGenerator($routes, new RequestContext());
+    $urlGenerator = new UrlGenerator($routes, $context);
     $router = $this->createStub(RouterInterface::class);
     $router->method('getRouteCollection')->willReturn($routes);
     $router->method('generate')->willReturnCallback($urlGenerator->generate(...));
 
-    return new Generator($router, $mapping);
+    return $signed ? new Generator($router, $mapping, thumbnailSigner: new ThumbnailSigner('test-secret')) : new Generator($router, $mapping);
   }
 }

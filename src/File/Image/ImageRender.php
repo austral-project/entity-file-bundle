@@ -108,16 +108,19 @@ class ImageRender
    * @param string|null           $extension
    * @param bool                  $force
    * @param FileInterface<T>|null $object    Entity already loaded (private field), loaded here when null
+   * @param bool                  $render    false: only a thumbnail already on the disk is returned, nothing is computed
+   *                                         nor written, $force is ignored
    *
    * @return string
    *
-   * @throws \InvalidArgumentException when a value of the URL is not a single path segment, when the width or the
-   *                                   height is not between 1 and MAX_DIMENSION, when the field, the entity or the
-   *                                   file is not found, when a path leaves the storage of the field, or when the
-   *                                   picture is above max_pixels (TooManyPixelsException) or is not a picture
+   * @throws \InvalidArgumentException when the thumbnail is not on the disk and $render is false, when a value of the
+   *                                   URL is not a single path segment, when the width or the height is not between 1
+   *                                   and MAX_DIMENSION, when the field, the entity or the file is not found, when a
+   *                                   path leaves the storage of the field, or when the picture is above max_pixels
+   *                                   (TooManyPixelsException) or is not a picture
    * @throws \Exception
    */
-  public function initRender(string $entityKey, string $id, string $fieldname, string $type = 'original', string $mode = 'resize', ?int $width = null, ?int $height = null, ?string $value = null, ?string $extension = null, bool $force = false, ?FileInterface $object = null): string
+  public function initRender(string $entityKey, string $id, string $fieldname, string $type = 'original', string $mode = 'resize', ?int $width = null, ?int $height = null, ?string $value = null, ?string $extension = null, bool $force = false, ?FileInterface $object = null, bool $render = true): string
   {
     foreach (['id' => $id, 'fieldname' => $fieldname, 'type' => $type, 'mode' => $mode, 'value' => $value, 'extension' => $extension] as $segmentName => $segment)
     {
@@ -186,9 +189,13 @@ class ImageRender
       throw new \InvalidArgumentException('EntityFileBundle -> ImageRender : The thumbnail path leaves the thumbnail folder of the field');
     }
 
-    if (file_exists($imageThumbnailPath) && !$force)
+    if (file_exists($imageThumbnailPath) && (!$force || !$render))
     {
       return $imageThumbnailPath;
+    }
+    if (!$render)
+    {
+      throw new \InvalidArgumentException('EntityFileBundle -> ImageRender : The thumbnail is not on the disk and cannot be rendered (address without valid signature)');
     }
 
     if (!$object)
@@ -219,6 +226,11 @@ class ImageRender
         $imageThumbnailPathDir,
         $value.'.'.$originalExtension
       );
+      // only the compression can create the extension asked, later: without it, the thumbnail is not computed again
+      if (!$force && !$this->compression->isEnabled() && is_file($imageThumbnailPathSave))
+      {
+        return $imageThumbnailPathSave;
+      }
     }
     else
     {

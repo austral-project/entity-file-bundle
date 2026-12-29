@@ -40,14 +40,16 @@ class Generator
   /**
    * Generator constructor.
    *
-   * @param RouterInterface $router
-   * @param Mapping<T>      $mapping
-   * @param string          $defaultLocale
+   * @param RouterInterface      $router
+   * @param Mapping<T>           $mapping
+   * @param string               $defaultLocale
+   * @param ThumbnailSigner|null $thumbnailSigner null: the addresses are not signed, no new thumbnail is rendered
    */
   public function __construct(
     protected RouterInterface $router,
     protected Mapping $mapping,
-    string $defaultLocale = 'en'
+    string $defaultLocale = 'en',
+    protected ?ThumbnailSigner $thumbnailSigner = null
   ) {
     $this->defaultLocale = $defaultLocale;
   }
@@ -100,6 +102,8 @@ class Generator
   }
 
   /**
+   * Signed address of an image: a part of its path (type, mode, size) cannot be replaced without a new signature.
+   *
    * @param FileInterface<T>                                     $object
    * @param string                                               $fieldname
    * @param string|null                                          $mode
@@ -164,7 +168,7 @@ class Generator
         }
       }
 
-      return $this->getObjectFilePath($fieldFileMapping, $object) ? $this->generateUrl(
+      return $this->getObjectFilePath($fieldFileMapping, $object) ? $this->generateSignedUrl(
         AustralTools::valueByKey($params, 'urlPath', 'austral_entity_file_thumbnail'),
         $urlParameters,
         AustralTools::valueByKey($params, 'urlType', UrlGeneratorInterface::ABSOLUTE_PATH)
@@ -177,7 +181,8 @@ class Generator
   /**
    * Version of an image for the cache of the browsers: changes when the file is replaced or cropped again.
    *
-   * It does not depend on the type (original or cropper): the type can be replaced in an address already generated.
+   * It does not depend on the type (original or cropper): the type can be replaced in an address already generated,
+   * which is then signed again (ThumbnailSigner).
    *
    * @param FieldFileMapping<T> $fieldFileMapping
    * @param FileInterface<T>    $object
@@ -207,6 +212,27 @@ class Generator
   protected function generateUrl(string $route, array $parameters = [], int $referenceType = UrlGeneratorInterface::ABSOLUTE_PATH): string
   {
     return $this->router->generate($route, $parameters, $referenceType);
+  }
+
+  /**
+   * Address with the signature of its path, for ThumbnailSigner::verify().
+   *
+   * @param string               $route
+   * @param array<string, mixed> $parameters
+   * @param int                  $referenceType
+   *
+   * @return string
+   */
+  protected function generateSignedUrl(string $route, array $parameters = [], int $referenceType = UrlGeneratorInterface::ABSOLUTE_PATH): string
+  {
+    $url = $this->generateUrl($route, $parameters, $referenceType);
+    if (!$this->thumbnailSigner)
+    {
+      return $url;
+    }
+
+    // the path of the request is signed, not the one relative to the current page
+    return $this->thumbnailSigner->sign($url, UrlGeneratorInterface::RELATIVE_PATH === $referenceType ? $this->generateUrl($route, $parameters) : null);
   }
 
   /**

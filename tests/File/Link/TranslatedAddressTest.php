@@ -23,6 +23,7 @@ use Austral\EntityFileBundle\File\Download\FileDownloader;
 use Austral\EntityFileBundle\File\Image\ImageRender;
 use Austral\EntityFileBundle\File\Link\Generator;
 use Austral\EntityFileBundle\File\Link\ObjectIdentifier;
+use Austral\EntityFileBundle\File\Link\ThumbnailSigner;
 use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 use Austral\EntityFileBundle\Security\PrivateFile;
 use Austral\EntityFileBundle\Tests\File\TranslatedFilesTestCase;
@@ -153,7 +154,7 @@ final class TranslatedAddressTest extends TranslatedFilesTestCase
   }
 
   /**
-   * Addresses generated before the language was added.
+   * Addresses generated before the language was added: a thumbnail not rendered yet must be signed again.
    *
    * @return void
    */
@@ -162,8 +163,37 @@ final class TranslatedAddressTest extends TranslatedFilesTestCase
     $this->page->setCurrentLanguage('en');
 
     self::assertStringEqualsFile("{$this->root}/uploads/page/image/photo__UNIQID__en.png", (string) $this->open('/download/page/42/image/photo.png')->getContent());
-    self::assertSame(200, $this->open('/thumbnail/page/42/image/original/resize-ratio/20x/photo.png')->getStatusCode());
+    $url = '/thumbnail/page/42/image/original/resize-ratio/20x/photo.png';
+    self::assertSame(200, $this->open($this->signed($url))->getStatusCode());
     self::assertSame(['42/image/original/resize-ratio/20x/photo.png'], $this->files('thumbnail/page'));
+    self::assertSame(200, $this->open($url)->getStatusCode(), 'Already on the disk.');
+  }
+
+  /**
+   * An address changed by a visitor (size, cropper, language, format) or without its signature writes nothing.
+   *
+   * @return void
+   */
+  public function testAnAddressChangedByHandWritesNothing(): void
+  {
+    $this->page->setCurrentLanguage('en');
+    $url = (string) $this->generator()->image($this->page, 'image', 'original', 'resize', 20);
+    $uploads = $this->files('uploads');
+
+    foreach ([strtok($url, '?'), str_replace('/20x/', '/21x/', $url), str_replace('/original/', '/desktop/', $url), str_replace('/42@en/', '/42@fr/', $url), str_replace('/photo.png', '/photo.webp', $url)] as $refused)
+    {
+      try
+      {
+        $this->open((string) $refused);
+        self::fail("{$refused} must not be found.");
+      }
+      catch (NotFoundHttpException)
+      {
+        self::assertSame([], $this->files('thumbnail/page'), 'No thumbnail is written.');
+        self::assertSame($uploads, $this->files('uploads'));
+      }
+    }
+    self::assertSame(200, $this->open($url)->getStatusCode());
   }
 
   /**
@@ -189,7 +219,7 @@ final class TranslatedAddressTest extends TranslatedFilesTestCase
   #[DataProvider('unknownIdentifiers')]
   public function testAnUnknownIdentifierIsNotFound(string $identifier): void
   {
-    foreach (["/thumbnail/page/{$identifier}/original/resize-ratio/20x/photo.png", "/download/page/{$identifier}/photo.png"] as $url)
+    foreach ([$this->signed("/thumbnail/page/{$identifier}/original/resize-ratio/20x/photo.png"), "/download/page/{$identifier}/photo.png"] as $url)
     {
       try
       {
@@ -363,7 +393,7 @@ final class TranslatedAddressTest extends TranslatedFilesTestCase
     $request = Request::create($url);
     $route = new UrlMatcher($this->routes(), new RequestContext())->match((string) parse_url($url, PHP_URL_PATH));
     $imageRender = new ImageRender($this->mapping, $this->image(), $this->createStub(UploadsConfiguration::class), $this->cropper(), $this->compression());
-    $controller = new FileController($imageRender, new FileDownloader($this->mapping), $checker, privatePath: $this->root);
+    $controller = new FileController($imageRender, new FileDownloader($this->mapping), $checker, privatePath: $this->root, thumbnailSigner: new ThumbnailSigner('test-secret'));
     if ('austral_entity_file_download' === $route['_route'])
     {
       return $controller->download($request, $route['entityKey'], $route['fieldname'], $route['id'], $route['value']);
@@ -381,7 +411,19 @@ final class TranslatedAddressTest extends TranslatedFilesTestCase
     $router->method('getRouteCollection')->willReturn($this->routes());
     $router->method('generate')->willReturnCallback(new UrlGenerator($this->routes(), new RequestContext())->generate(...));
 
-    return new Generator($router, $this->mapping);
+    return new Generator($router, $this->mapping, thumbnailSigner: new ThumbnailSigner('test-secret'));
+  }
+
+  /**
+   * An address written by hand, signed by the site.
+   *
+   * @param string $url
+   *
+   * @return string
+   */
+  private function signed(string $url): string
+  {
+    return new ThumbnailSigner('test-secret')->sign($url);
   }
 
   /**

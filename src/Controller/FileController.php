@@ -16,6 +16,7 @@ namespace Austral\EntityFileBundle\Controller;
 use Austral\Contracts\File\FileInterface;
 use Austral\EntityFileBundle\File\Download\FileDownloader;
 use Austral\EntityFileBundle\File\Image\ImageRender;
+use Austral\EntityFileBundle\File\Link\ThumbnailSigner;
 use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 use Austral\EntityFileBundle\Security\PrivateFile;
 use Austral\EntityFileBundle\Security\PrivateFileVoter;
@@ -38,7 +39,8 @@ use Symfony\Component\Security\Core\Exception\AccessDeniedException;
  * A public field is sent with a long public cache. A private field is sent only after a vote on
  * PrivateFileVoter::ATTRIBUTE (AUSTRAL_FILE_ACCESS) with a PrivateFile subject, with a private cache, by nginx
  * (X-Accel-Redirect) or by PHP. A missing entity, field or file is a 404, never a 500, and the paths of the files
- * never reach the client (except the internal X-Accel-Redirect path, read by nginx).
+ * never reach the client (except the internal X-Accel-Redirect path, read by nginx). A thumbnail is rendered only for
+ * an address signed by the site (ThumbnailSigner), a thumbnail already on the disk is sent without signature.
  *
  * @template T of object
  *
@@ -76,6 +78,7 @@ class FileController
    * @param string                             $xAccelRedirectPrefix  austral_entity_file.private.x_accel_redirect.prefix
    * @param bool                               $debug                 kernel.debug: ?force is always honoured
    * @param string|null                        $accessRole            austral_entity_file.private.access_role
+   * @param ThumbnailSigner|null               $thumbnailSigner       null: no new thumbnail is rendered
    */
   public function __construct(
     protected ImageRender $imageRender,
@@ -87,6 +90,7 @@ class FileController
     protected string $xAccelRedirectPrefix = '/protected-uploads',
     protected bool $debug = false,
     protected ?string $accessRole = null,
+    protected ?ThumbnailSigner $thumbnailSigner = null,
   ) {
   }
 
@@ -106,8 +110,9 @@ class FileController
    *
    * @return Response
    *
-   * @throws NotFoundHttpException when the field is unknown, the size asked is not a number or out of bounds, or the
-   *                               thumbnail cannot be rendered or read
+   * @throws NotFoundHttpException when the field is unknown, the size asked is not a number or out of bounds, the
+   *                               thumbnail is not on the disk and the address is not signed, or the thumbnail cannot
+   *                               be rendered or read
    */
   public function thumbnail(
     Request $request,
@@ -153,8 +158,9 @@ class FileController
       $this->checkPrivateFileExists($object, $fieldFileMapping, $context);
     }
 
-    // forced regeneration only in debug or for the users with the access role, ignored otherwise
-    $force = $request->query->has('force') && ($this->debug || $this->hasAccessRole());
+    $signed = $this->isSigned($request);
+    // forced regeneration only for a signed address, in debug or for the users with the access role, ignored otherwise
+    $force = $signed && $request->query->has('force') && ($this->debug || $this->hasAccessRole());
 
     try
     {
@@ -169,7 +175,8 @@ class FileController
         $value,
         $extension,
         $force,
-        $object
+        $object,
+        $signed
       );
     }
     catch (\InvalidArgumentException $exception)
@@ -271,6 +278,35 @@ class FileController
     $response->setContent($downloadContent);
 
     return $response;
+  }
+
+  /**
+   * Whether the address of the thumbnail is signed by the site. The host and the other parameters are not signed.
+   * Without kernel.secret, no address is signed (error in the log).
+   *
+   * @param Request $request
+   *
+   * @return bool
+   */
+  protected function isSigned(Request $request): bool
+  {
+    $signature = $request->query->all()[ThumbnailSigner::PARAMETER] ?? null;
+
+    if (!$this->thumbnailSigner || !\is_string($signature))
+    {
+      return false;
+    }
+
+    try
+    {
+      return $this->thumbnailSigner->verify($request->getBaseUrl().$request->getPathInfo(), $signature);
+    }
+    catch (\InvalidArgumentException $exception)
+    {
+      $this->logger?->error('EntityFileBundle: the signature of a thumbnail cannot be checked, kernel.secret is empty.', ['exception' => $exception]);
+
+      return false;
+    }
   }
 
   /**

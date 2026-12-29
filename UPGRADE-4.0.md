@@ -253,7 +253,30 @@ The mode `o` of `image()` now crops the image to the size asked, and a WebP imag
 already created keep the old result: delete the folder `public/thumbnail` (and `thumbnail` in `austral_entity_file.private.path`), they are created again
 when they are asked.
 
-The URL of an image ends with a parameter `v` (`….jpg?v=2f15a9ba`): adapt a test or a script that compares the exact URL.
+The URL of an image ends with the parameters `v` and `sig` (`….jpg?v=2f15a9ba&sig=…`): adapt a test or a script that
+compares the exact URL.
+
+A new thumbnail is rendered only for an address signed by `image()` or `Generator::image()` (parameter `sig`). Without a
+valid signature, only a thumbnail already on the disk is sent; another one answers 404, and `?force` is ignored.
+
+- Replace the addresses of thumbnails written by hand (templates, JavaScript, CSS, contents, e-mails) by `image()`. An
+  address changed after `image()` (another size or type) must be signed again:
+
+  ```php
+  // Austral\EntityFileBundle\File\Link\ThumbnailSigner $thumbnailSigner
+  $url = $thumbnailSigner->sign(str_replace('/300x/', '/600x/', $url));
+  ```
+
+- Set `APP_SECRET` (`framework.secret`): it is mandatory, and must be the same on every server of the site. An empty
+  secret throws an `\InvalidArgumentException` when an address is signed (`image()`), and `FileController` renders no new
+  thumbnail (404, with an error in the log).
+- At the deployment, clear the application cache and the HTTP cache (reverse proxy, CDN): the pages they hold have
+  addresses without signature. With content-block-bundle, clear the HTML renders of the blocks too:
+  `php bin/console austral:cache:rebuild --render`. Delete `public/thumbnail` only after that, to remove the sizes created by visitors.
+- A `Generator` or a `FileController` created by hand, or declared again in your services, needs the new last argument
+  `$thumbnailSigner` (`'@Austral\EntityFileBundle\File\Link\ThumbnailSigner'`): without it, the addresses are not signed
+  and no new thumbnail is rendered. A class that overrides `ImageRender::initRender()` adds the argument
+  `bool $render = true`.
 
 ### Pictures of huge dimensions (`max_pixels`)
 

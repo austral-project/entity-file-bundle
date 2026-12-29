@@ -11,6 +11,7 @@ services:
       $xAccelRedirectPrefix:  '%austral_entity_file.private.x_accel_redirect.prefix%'
       $debug:                 '%kernel.debug%'
       $accessRole:            '%austral_entity_file.private.access_role%'
+      $thumbnailSigner:       '@Austral\EntityFileBundle\File\Link\ThumbnailSigner'
     tags: [ controller.service_arguments ]
 
 ##### Security: default voter of the private files (used only with SecurityBundle)
@@ -164,11 +165,17 @@ services:
     alias:    Austral\EntityFileBundle\File\Image\ImageRender
     public:   true
 
+  # Signature of the addresses of the thumbnails: a new thumbnail is rendered only for a signed address
+  Austral\EntityFileBundle\File\Link\ThumbnailSigner:
+    arguments:
+      $secret:            '%kernel.secret%'
+
   Austral\EntityFileBundle\File\Link\Generator:
     arguments:
       $router:            '@router'
       $mapping:           '@austral.entity.mapping'
       $defaultLocale:     '%kernel.default_locale%'
+      $thumbnailSigner:   '@Austral\EntityFileBundle\File\Link\ThumbnailSigner'
 
   austral.entity_file.link.generator:
     alias:    Austral\EntityFileBundle\File\Link\Generator

@@ -108,6 +108,23 @@ added by the Admin class, in any node of the layout, receives the inputs it does
 required file too when it has one of these inputs. With design-bundle, these inputs are shown in the modal of the
 upload field, under the informations of the file.
 
+## Signed thumbnails
+
+A visitor cannot create a thumbnail of the size he wants. `image()` and `Generator::image()` sign the path of the
+address (parameter `sig`, HMAC-SHA256 with `kernel.secret`), and `FileController` renders a new thumbnail only for a
+valid signature. Without it, a thumbnail already on the disk is still sent, another one answers 404. The host and the
+other parameters (`v`) are not signed. The address of a download is not signed: it creates no file.
+
+- Never build or change the address of a thumbnail by hand (size, type, mode, in JavaScript either): call `image()` for
+  each size. A project that has to change an address signs it again with
+  `Austral\EntityFileBundle\File\Link\ThumbnailSigner::sign()`.
+- `kernel.secret` (`APP_SECRET`) must be set, with the same value on every server of the site: without it, `image()`
+  throws an exception and no new thumbnail is rendered. After a change, clear the
+  application cache and the HTTP cache: the addresses they hold have the former signature.
+
+> **Warning:** never give to `image()` a type, a mode or a size read from the request (`app.request.query.get('width')`)
+> without checking it against a closed list: the site would sign any size asked by a visitor.
+
 ## Replaced and deleted files
 
 A flush that fails or is rolled back does not leave the database pointing to a deleted file. When a file is replaced
@@ -472,7 +489,8 @@ header read by nginx. The access is voted before a cached thumbnail is read.
 
 The width and the height of a thumbnail must be between 1 and 4000 pixels (`ImageRender::MAX_DIMENSION`), for a public
 or a private field; another value answers 404. The `?force` query parameter (regenerate the thumbnail) is honoured
-only when `kernel.debug` is true or for a user who has `private.access_role`; otherwise it is ignored.
+only for a [signed address](#signed-thumbnails), when `kernel.debug` is true or for a user who has
+`private.access_role`; otherwise it is ignored.
 
 ### nginx
 

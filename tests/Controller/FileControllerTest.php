@@ -24,12 +24,14 @@ use Austral\EntityFileBundle\File\Cropper\Cropper;
 use Austral\EntityFileBundle\File\Download\FileDownloader;
 use Austral\EntityFileBundle\File\Image\Image;
 use Austral\EntityFileBundle\File\Image\ImageRender;
+use Austral\EntityFileBundle\File\Link\ThumbnailSigner;
 use Austral\EntityFileBundle\File\Mapping\FieldFileMapping;
 use Austral\EntityFileBundle\Security\PrivateFile;
 use Austral\EntityFileBundle\Security\PrivateFileVoter;
 use Austral\EntityFileBundle\Tests\Fixtures\DocumentEntity;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\LogLevel;
@@ -49,7 +51,8 @@ use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 
 /**
  * Thumbnails and downloads of the public and private fields, with real files in a temporary folder: vote before
- * any file is read, private cache, X-Accel-Redirect, 404 without any path, public cache and 304.
+ * any file is read, private cache, X-Accel-Redirect, 404 without any path, public cache and 304. A new thumbnail is
+ * rendered only for a signed address.
  *
  * @author Matthieu Beurel <matthieu@austral.dev>
  */
@@ -71,6 +74,11 @@ final class FileControllerTest extends TestCase
    * Access role of the private files.
    */
   private const string ROLE = 'ROLE_ADMIN_ACCESS';
+
+  /**
+   * Secret of the signature of the thumbnails.
+   */
+  private const string SECRET = 'test-secret';
 
   /**
    * @var string
@@ -131,7 +139,7 @@ final class FileControllerTest extends TestCase
 
     $this->expectException(AccessDeniedException::class);
 
-    $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+    $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document');
   }
 
   public function testTheAccessIsRefusedBeforeTheFileIsLookedFor(): void
@@ -162,7 +170,7 @@ final class FileControllerTest extends TestCase
 
     $this->expectException(AccessDeniedHttpException::class);
 
-    $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+    $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document');
   }
 
   public function testThePrivateFileOfTheVoteForADownload(): void
@@ -184,7 +192,7 @@ final class FileControllerTest extends TestCase
     $subjects = [];
     $controller = $this->controller('private', self::PNG_VALUE, $this->grantingChecker($subjects));
 
-    $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize');
+    $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document', 'original', 'resize');
 
     self::assertCount(1, $subjects);
     self::assertFalse($subjects[0]->isDownload());
@@ -219,7 +227,7 @@ final class FileControllerTest extends TestCase
     $subjects = [];
     $controller = $this->controller('private', self::PNG_VALUE, $this->grantingChecker($subjects));
 
-    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+    $response = $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document');
 
     self::assertInstanceOf(BinaryFileResponse::class, $response);
     self::assertSame(Response::HTTP_OK, $response->getStatusCode());
@@ -251,7 +259,7 @@ final class FileControllerTest extends TestCase
     $subjects = [];
     $controller = $this->controller('private', self::PNG_VALUE, $this->grantingChecker($subjects), xAccelRedirectEnabled: true, xAccelRedirectPrefix: '/internal/');
 
-    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+    $response = $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document');
 
     self::assertSame('', $response->getContent());
     self::assertStringStartsWith('/internal/', (string) $response->headers->get('X-Accel-Redirect'));
@@ -412,7 +420,7 @@ final class FileControllerTest extends TestCase
     $subjects = [];
     $controller = $this->controller($visibility, self::PNG_VALUE, $this->checker(true, false, $attributes, $subjects), withField: false);
 
-    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'unknown'), $controller);
+    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'unknown'), $controller);
     $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->download(Request::create('/download'), 'document_entity', 'unknown', self::ID, 'contract'), $controller);
     self::assertSame([], $attributes, 'Nothing is voted.');
   }
@@ -449,7 +457,7 @@ final class FileControllerTest extends TestCase
     $subjects = [];
     $controller = $this->controller('public', self::PNG_VALUE, $this->checker(false, $hasRole, $attributes, $subjects), debug: $debug);
 
-    $response = $controller->thumbnail(Request::create('/thumbnail', 'GET', ['force' => '1']), 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
+    $response = $controller->thumbnail(self::signedRequest(['force' => '1']), 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
 
     self::assertSame(Response::HTTP_OK, $response->getStatusCode());
     self::assertSame($regenerated ? (string) base64_decode(self::PNG, true) : 'stale thumbnail', $response->getContent());
@@ -464,7 +472,7 @@ final class FileControllerTest extends TestCase
     $subjects = [];
     $controller = $this->controller('public', self::PNG_VALUE, $this->checker(false, true, $attributes, $subjects), debug: true);
 
-    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
+    $response = $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
 
     self::assertSame('stale thumbnail', $response->getContent());
     self::assertSame([], $attributes);
@@ -493,7 +501,7 @@ final class FileControllerTest extends TestCase
     $checker->expects(self::never())->method('isGranted');
     $controller = $this->controller($visibility, self::PNG_VALUE, $checker);
 
-    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(Request::create('/thumbnail', 'GET', ['force' => '1']), 'document_entity', self::ID, 'document', 'original', 'resize', $width, $height), $controller);
+    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(self::signedRequest(['force' => '1']), 'document_entity', self::ID, 'document', 'original', 'resize', $width, $height), $controller);
     self::assertSame(0, $this->objectLoads, 'The entity is not loaded.');
   }
 
@@ -519,7 +527,7 @@ final class FileControllerTest extends TestCase
     file_put_contents("{$thumbnailFolder}/photo.png", (string) base64_decode(self::PNG, true));
     $controller = $this->controller('public', self::PNG_VALUE, null);
 
-    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize', $width, $height, 'photo', 'png');
+    $response = $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document', 'original', 'resize', $width, $height, 'photo', 'png');
 
     self::assertSame(Response::HTTP_OK, $response->getStatusCode());
     self::assertSame((string) base64_decode(self::PNG, true), $response->getContent());
@@ -538,7 +546,7 @@ final class FileControllerTest extends TestCase
     $parameters = new UrlMatcher($routes, new RequestContext())->match('/thumbnail/document_entity/'.self::ID.'/document/original/resize/160x/photo.png');
     self::assertSame('160', $parameters['width']);
     self::assertSame('', $parameters['height']);
-    $request = Request::create('/thumbnail');
+    $request = self::signedRequest();
     $request->attributes->add($parameters);
     $thumbnailFolder = "{$this->root}/public/thumbnail/document_entity/".self::ID.'/document/original/resize-ratio/160x';
     mkdir($thumbnailFolder, 0o777, true);
@@ -559,11 +567,173 @@ final class FileControllerTest extends TestCase
     file_put_contents("{$thumbnailFolder}/photo.png", (string) base64_decode(self::PNG, true));
     $controller = $this->controller('private', self::PNG_VALUE, $this->grantingChecker($subjects));
 
-    $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', 'original', 'resize', $width, $height, 'photo', 'png');
+    $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document', 'original', 'resize', $width, $height, 'photo', 'png');
 
     self::assertCount(1, $subjects);
     self::assertSame($expectedWidth, $subjects[0]->width);
     self::assertSame($expectedHeight, $subjects[0]->height);
+  }
+
+  // Thumbnail: signature of the address
+
+  /**
+   * Addresses without valid signature: the query of a request on /thumbnail.
+   *
+   * @return iterable<string, array{string}>
+   */
+  public static function unsignedQueries(): iterable
+  {
+    $signature = self::signature('/thumbnail');
+
+    yield 'no signature' => [''];
+    yield 'empty signature' => ['?sig='];
+    yield 'wrong signature' => ['?sig='.str_repeat('0', ThumbnailSigner::SIGNATURE_LENGTH)];
+    yield 'truncated signature' => ['?sig='.substr($signature, 0, 31)];
+    yield 'signature in an array' => ["?sig[]={$signature}"];
+    yield 'text in an array' => ['?sig[]=x'];
+    yield 'signature of another address' => ['?sig='.self::signature('/thumbnail/other')];
+    yield 'signature of another secret' => ['?sig='.self::signature('/thumbnail', 'other-secret')];
+  }
+
+  #[DataProvider('unsignedQueries')]
+  public function testWithoutSignatureNoThumbnailIsWritten(string $query): void
+  {
+    $before = $this->files();
+    // with the access role: ?force does not open the rendering
+    $attributes = [];
+    $subjects = [];
+    $controller = $this->controller('public', self::PNG_VALUE, $this->checker(true, true, $attributes, $subjects));
+    $requests = ["/thumbnail{$query}", '/thumbnail'.('' === $query ? '?' : "{$query}&").'force=1'];
+
+    foreach ($requests as $url)
+    {
+      // without size, with a size, with a crop, without the name of the file, in another format
+      foreach ([['original', '', '', 'photo', 'png'], ['original', '300', '', 'photo', 'png'], ['desktop', '300', '200', 'photo', 'png'], ['original', '', '', null, null], ['original', '', '', 'photo', 'webp'], ['original', '', '', 'other', 'png']] as [$type, $width, $height, $value, $extension])
+      {
+        $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(Request::create($url), 'document_entity', self::ID, 'document', $type, 'resize', $width, $height, $value, $extension), $controller);
+      }
+    }
+    self::assertSame($before, $this->files(), 'Nothing is written.');
+    self::assertSame([], $attributes, 'The access role is not asked.');
+  }
+
+  public function testTheSameThumbnailIsWrittenWithTheSignature(): void
+  {
+    $before = $this->files();
+    $controller = $this->controller('public', self::PNG_VALUE, null);
+
+    $response = $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
+
+    self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+    self::assertSame(['public/thumbnail/document_entity/'.self::ID.'/document/original/resize-ratio/x/photo.png'], array_values(array_diff($this->files(), $before)));
+  }
+
+  public function testWithoutSignerNoThumbnailIsWritten(): void
+  {
+    $before = $this->files();
+    $controller = $this->controller('public', self::PNG_VALUE, null, thumbnailSigner: null);
+
+    $this->assertNotFoundWithoutPath(self::action('thumbnail'), $controller);
+    self::assertSame($before, $this->files());
+  }
+
+  /**
+   * Without kernel.secret: 404 as without signature and an error in the log, never a 500.
+   */
+  #[TestWith([''])]
+  #[TestWith([null])]
+  public function testWithoutSecretNoThumbnailIsWritten(?string $secret): void
+  {
+    $before = $this->files();
+    $logger = $this->createMock(LoggerInterface::class);
+    $logger->expects(self::exactly(2))->method('error')->with(self::stringContains('kernel.secret is empty'), self::anything());
+    $controller = $this->controller('public', self::PNG_VALUE, null, $logger, debug: true, thumbnailSigner: new ThumbnailSigner($secret));
+
+    foreach (['', '?sig=', '?sig[]=x', '?sig='.self::signature('/thumbnail'), '?sig=x&force=1'] as $query)
+    {
+      $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(Request::create("/thumbnail{$query}"), 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png'), $controller);
+    }
+    self::assertSame($before, $this->files());
+  }
+
+  #[DataProvider('unsignedQueries')]
+  public function testAThumbnailOnTheDiskIsServedWithoutSignature(string $query): void
+  {
+    $thumbnailFolder = "{$this->root}/public/thumbnail/document_entity/".self::ID.'/document/original/resize-ratio/300x';
+    mkdir($thumbnailFolder, 0o777, true);
+    file_put_contents("{$thumbnailFolder}/photo.png", 'stale thumbnail');
+    $before = $this->files();
+    $controller = $this->controller('public', self::PNG_VALUE, null, debug: true);
+
+    foreach (["/thumbnail{$query}", '/thumbnail'.('' === $query ? '?' : "{$query}&").'force=1'] as $url)
+    {
+      $response = $controller->thumbnail(Request::create($url), 'document_entity', self::ID, 'document', 'original', 'resize', '300', '', 'photo', 'png');
+
+      self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+      self::assertSame('stale thumbnail', $response->getContent(), 'Never regenerated without signature.');
+      self::assertPublicThumbnailHeaders($response);
+    }
+    self::assertSame($before, $this->files());
+  }
+
+  /**
+   * The path is signed as the browser sends it, with the base URL of a site in a subfolder.
+   */
+  public function testTheBaseUrlOfTheRequestIsSigned(): void
+  {
+    $server = ['SCRIPT_NAME' => '/site/index.php', 'SCRIPT_FILENAME' => '/var/www/site/index.php', 'PHP_SELF' => '/site/index.php'];
+    $controller = $this->controller('public', self::PNG_VALUE, null);
+    $render = static fn (string $signature): \Closure => static fn (FileController $controller): Response => $controller->thumbnail(Request::create("/site/thumbnail?sig={$signature}", server: $server), 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
+
+    $this->assertNotFoundWithoutPath($render(self::signature('/thumbnail')), $controller);
+    self::assertSame(Response::HTTP_OK, $render(self::signature('/site/thumbnail'))($controller)->getStatusCode());
+  }
+
+  /**
+   * The vote comes first: a refused user gets the same answer whatever the signature.
+   */
+  #[DataProvider('unsignedQueries')]
+  public function testAPrivateThumbnailIsRefusedWithTheSameAnswerWithoutSignature(string $query): void
+  {
+    $before = $this->files();
+    foreach (['refused' => [self::PNG_VALUE, true], 'unknown entity' => [self::PNG_VALUE, false], 'empty field' => [null, true]] as $name => [$value, $withObject])
+    {
+      $exceptions = [];
+      foreach ([Request::create("/thumbnail{$query}"), self::signedRequest()] as $request)
+      {
+        $attributes = [];
+        $subjects = [];
+        $controller = $this->controller('private', $value, $this->checker(false, false, $attributes, $subjects), withObject: $withObject);
+        $exception = self::thrown(static fn (FileController $controller) => $controller->thumbnail($request, 'document_entity', self::ID, 'document', 'original', 'resize', '300', '', 'photo', 'png'), $controller);
+        self::assertInstanceOf(AccessDeniedException::class, $exception, $name);
+        $exceptions[] = [$exception->getMessage(), $exception->getCode(), $exception->getAttributes(), \count($subjects), $attributes];
+      }
+      self::assertSame($exceptions[1], $exceptions[0], $name);
+
+      $controller = $this->controller('private', $value, null, withObject: $withObject);
+      self::assertInstanceOf(AccessDeniedHttpException::class, self::thrown(static fn (FileController $controller) => $controller->thumbnail(Request::create("/thumbnail{$query}"), 'document_entity', self::ID, 'document'), $controller), $name);
+    }
+    self::assertSame($before, $this->files());
+  }
+
+  /**
+   * A granted user: 404 without signature, after the vote, then the thumbnail once it is on the disk.
+   */
+  public function testAGrantedPrivateThumbnailIsRenderedOnlyWithASignature(): void
+  {
+    $before = $this->files();
+    $subjects = [];
+    $controller = $this->controller('private', self::PNG_VALUE, $this->grantingChecker($subjects));
+    $thumbnail = static fn (Request $request): \Closure => static fn (FileController $controller): Response => $controller->thumbnail($request, 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
+
+    $this->assertNotFoundWithoutPath($thumbnail(Request::create('/thumbnail')), $controller);
+    self::assertCount(1, $subjects, 'Voted before the signature.');
+    self::assertSame($before, $this->files());
+
+    self::assertPrivateHeaders($thumbnail(self::signedRequest())($controller));
+    $response = $thumbnail(Request::create('/thumbnail'))($controller);
+    self::assertSame(Response::HTTP_OK, $response->getStatusCode());
+    self::assertPrivateHeaders($response);
   }
 
   // Public
@@ -572,7 +742,7 @@ final class FileControllerTest extends TestCase
   {
     $controller = $this->controller('public', self::PNG_VALUE, null);
 
-    $response = $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+    $response = $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document');
 
     self::assertSame(Response::HTTP_OK, $response->getStatusCode());
     self::assertSame((string) base64_decode(self::PNG, true), $response->getContent());
@@ -600,7 +770,7 @@ final class FileControllerTest extends TestCase
     $etag = 'W/"'.md5((string) $lastModified).'"';
     $controller = $this->controller('public', self::PNG_VALUE, null);
 
-    $request = Request::create('/thumbnail');
+    $request = self::signedRequest();
     $request->headers->set('If-None-Match', $etag);
     $response = $controller->thumbnail($request, 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
 
@@ -609,7 +779,7 @@ final class FileControllerTest extends TestCase
     self::assertSame($etag, $response->getEtag());
     self::assertPublicThumbnailHeaders($response);
 
-    $request = Request::create('/thumbnail');
+    $request = self::signedRequest();
     $request->headers->set('If-None-Match', 'W/"other"');
     $response = $controller->thumbnail($request, 'document_entity', self::ID, 'document', 'original', 'resize', '', '', 'photo', 'png');
 
@@ -667,7 +837,7 @@ final class FileControllerTest extends TestCase
   {
     $controller = $this->controller('public', self::PNG_VALUE, null);
 
-    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document', $type, $mode, '', '', $value, $extension), $controller);
+    $this->assertNotFoundWithoutPath(static fn (FileController $controller) => $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document', $type, $mode, '', '', $value, $extension), $controller);
   }
 
   /**
@@ -711,6 +881,44 @@ final class FileControllerTest extends TestCase
   }
 
   /**
+   * Signature of a path.
+   */
+  private static function signature(string $path, string $secret = self::SECRET): string
+  {
+    parse_str((string) parse_url(new ThumbnailSigner($secret)->sign($path), PHP_URL_QUERY), $query);
+    self::assertIsString($query[ThumbnailSigner::PARAMETER] ?? null);
+
+    return $query[ThumbnailSigner::PARAMETER];
+  }
+
+  /**
+   * Request of a thumbnail with a signed address.
+   *
+   * @param array<string, string> $query
+   */
+  private static function signedRequest(array $query = []): Request
+  {
+    return Request::create('/thumbnail', 'GET', $query + [ThumbnailSigner::PARAMETER => self::signature('/thumbnail')]);
+  }
+
+  /**
+   * Relative paths of every file of the test, sorted.
+   *
+   * @return list<string>
+   */
+  private function files(): array
+  {
+    $files = [];
+    foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->root, \FilesystemIterator::SKIP_DOTS)) as $file)
+    {
+      $files[] = substr((string) $file, \strlen($this->root) + 1);
+    }
+    sort($files);
+
+    return $files;
+  }
+
+  /**
    * Thumbnail or download of the field "document" of the entity 42.
    *
    * @return \Closure(FileController<object>): Response
@@ -719,7 +927,7 @@ final class FileControllerTest extends TestCase
   {
     if ('thumbnail' === $action)
     {
-      return static fn (FileController $controller): Response => $controller->thumbnail(Request::create('/thumbnail'), 'document_entity', self::ID, 'document');
+      return static fn (FileController $controller): Response => $controller->thumbnail(self::signedRequest(), 'document_entity', self::ID, 'document');
     }
 
     return static fn (FileController $controller): Response => $controller->download(Request::create('/download'), 'document_entity', 'document', self::ID, 'contract');
@@ -802,13 +1010,14 @@ final class FileControllerTest extends TestCase
   /**
    * Controller with a real ImageRender and FileDownloader on the field "document" of the entity 42.
    *
-   * @param string      $visibility  public: files in public/, private: files in storage/
-   * @param string|null $value       Stored file name of the field
-   * @param bool        $withObject  Whether the entity 42 exists
-   * @param bool        $withField   Whether the field is mapped
-   * @param string|null $privatePath Private folder, storage/ when null
-   * @param bool        $debug       kernel.debug
-   * @param string|null $accessRole  austral_entity_file.private.access_role
+   * @param string               $visibility      public: files in public/, private: files in storage/
+   * @param string|null          $value           Stored file name of the field
+   * @param bool                 $withObject      Whether the entity 42 exists
+   * @param bool                 $withField       Whether the field is mapped
+   * @param string|null          $privatePath     Private folder, storage/ when null
+   * @param bool                 $debug           kernel.debug
+   * @param string|null          $accessRole      austral_entity_file.private.access_role
+   * @param ThumbnailSigner|null $thumbnailSigner null: no address is signed
    *
    * @return FileController<object>
    */
@@ -824,6 +1033,7 @@ final class FileControllerTest extends TestCase
     ?string $privatePath = null,
     bool $debug = false,
     ?string $accessRole = self::ROLE,
+    ?ThumbnailSigner $thumbnailSigner = new ThumbnailSigner(self::SECRET),
   ): FileController {
     $storage = 'private' === $visibility ? "{$this->root}/storage" : "{$this->root}/public";
     $uploadParameters = new UploadParameters('default_file', false, [], null, null, $visibility);
@@ -863,6 +1073,7 @@ final class FileControllerTest extends TestCase
       $xAccelRedirectPrefix,
       $debug,
       $accessRole,
+      $thumbnailSigner,
     );
   }
 }

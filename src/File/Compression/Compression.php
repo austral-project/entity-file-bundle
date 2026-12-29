@@ -49,6 +49,16 @@ class Compression
   }
 
   /**
+   * Whether a compression command is configured: without it, compress() does nothing and creates no other format.
+   *
+   * @return bool
+   */
+  public function isEnabled(): bool
+  {
+    return (bool) $this->compressionConfiguration->get('command', null);
+  }
+
+  /**
    * Compresses a file, except an animated WebP, which would lose its animation.
    *
    * @param string   $imageThumbnailPath

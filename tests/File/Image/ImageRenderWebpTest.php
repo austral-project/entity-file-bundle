@@ -55,6 +55,13 @@ final class ImageRenderWebpTest extends TestCase
   private array $otherFormats = [];
 
   /**
+   * Whether a compression command is configured.
+   *
+   * @var bool
+   */
+  private bool $compressionEnabled = false;
+
+  /**
    * {@inheritDoc}
    */
   protected function setUp(): void
@@ -162,6 +169,63 @@ final class ImageRenderWebpTest extends TestCase
   }
 
   /**
+   * Width asked: with a size, and without (copy of the original).
+   *
+   * @return iterable<string, array{int|null}>
+   */
+  public static function widths(): iterable
+  {
+    yield 'with a size' => [200];
+    yield 'without size' => [null];
+  }
+
+  /**
+   * WebP asked for a PNG, without compression to create it: computed once, then the PNG on the disk is returned.
+   *
+   * @param int|null $width
+   *
+   * @return void
+   */
+  #[DataProvider('widths')]
+  public function testAFormatNeverCreatedIsComputedOnce(?int $width): void
+  {
+    $this->createPicture('png');
+    $thumbnail = "{$this->root}/thumbnail/42/image/original/resize-ratio/{$width}x/photo.png";
+
+    $first = $this->render('png', 'resize-ratio', $width, null, 'webp');
+    self::assertFileExists($thumbnail);
+    self::assertFileEquals($first, $thumbnail);
+    self::assertSame($thumbnail, $this->render('png', 'resize-ratio', $width, null, 'webp'));
+    self::assertCount(1, $this->otherFormats, 'Two calls, one computation.');
+
+    $this->render('png', 'resize-ratio', $width, null, 'webp', true);
+    self::assertCount(2, $this->otherFormats, 'Computed again when it is forced.');
+  }
+
+  /**
+   * With a compression, the WebP can come later: it is asked again until it is on the disk, then it is returned.
+   *
+   * @param int|null $width
+   *
+   * @return void
+   */
+  #[DataProvider('widths')]
+  public function testAFormatCreatedByTheCompressionIsAskedUntilItIsOnTheDisk(?int $width): void
+  {
+    $this->compressionEnabled = true;
+    $this->createPicture('png');
+    $webp = "{$this->root}/thumbnail/42/image/original/resize-ratio/{$width}x/photo.webp";
+
+    $this->render('png', 'resize-ratio', $width, null, 'webp');
+    $this->render('png', 'resize-ratio', $width, null, 'webp');
+    self::assertSame([['webp'], ['webp']], $this->otherFormats);
+
+    file_put_contents($webp, 'WebP of the compression');
+    self::assertSame($webp, $this->render('png', 'resize-ratio', $width, null, 'webp'));
+    self::assertCount(2, $this->otherFormats);
+  }
+
+  /**
    * Original picture of 800 x 400 pixels, the left half transparent (black in JPEG).
    *
    * @param string $extension
@@ -187,14 +251,16 @@ final class ImageRenderWebpTest extends TestCase
   }
 
   /**
-   * @param string   $extension
-   * @param string   $mode
-   * @param int|null $width
-   * @param int|null $height
+   * @param string      $extension
+   * @param string      $mode
+   * @param int|null    $width
+   * @param int|null    $height
+   * @param string|null $requestedExtension extension of the URL, the one of the picture when null
+   * @param bool        $force
    *
    * @return string
    */
-  private function render(string $extension, string $mode, ?int $width, ?int $height): string
+  private function render(string $extension, string $mode, ?int $width, ?int $height, ?string $requestedExtension = null, bool $force = false): string
   {
     $uploadParameters = new UploadParameters('default_image');
     $uploadParameters->keyname = 'image';
@@ -206,6 +272,7 @@ final class ImageRenderWebpTest extends TestCase
     $mapping->method('getFieldsMappingByFieldname')->willReturn($fieldFileMapping);
     $mapping->method('getObject')->willReturn($object);
     $compression = $this->createStub(Compression::class);
+    $compression->method('isEnabled')->willReturn($this->compressionEnabled);
     $compression->method('compress')->willReturnCallback(function (string $path, array $otherFormats = []): void {
       $this->otherFormats[] = $otherFormats;
     });
@@ -216,6 +283,6 @@ final class ImageRenderWebpTest extends TestCase
       $this->createStub(UploadsConfiguration::class),
       $this->createStub(Cropper::class),
       $compression,
-    )->initRender('picture', '42', 'image', 'original', $mode, $width, $height, 'photo', $extension);
+    )->initRender('picture', '42', 'image', 'original', $mode, $width, $height, 'photo', $requestedExtension ?? $extension, $force);
   }
 }
