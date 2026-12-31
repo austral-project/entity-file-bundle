@@ -47,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The suffix of an uploaded or copied file name is `__UNIQID__` followed by 16 random hexadecimal characters (`random_bytes()`), instead of `uniqid()` (13 characters derived from the time). The names already stored are unchanged.
 - **BREAKING** A new thumbnail is rendered only for a signed address: a visitor could create any size, and fill the disk. `image()` and `Generator::image()` give a signed address, with the parameter `sig`, for every type of URL and for the routes of the project; the addresses of the downloads do not change. Without a valid signature, `FileController` sends a thumbnail already on the disk, answers 404 for another one, and ignores `?force`; the vote on a private file still comes first. The addresses written or changed by hand must be signed. See [UPGRADE-4.0](UPGRADE-4.0.md#thumbnails).
 - **BREAKING** The pictos of the default croppers are names of the design system of Austral 4: `austral-picto/monitor`, `austral-picto/pad`, `austral-picto/smartphone` (were `austral-picto-monitor`…), shown in the tabs of the cropping of the upload modal.
 - `Bridge\Form\Listener\UploadFormListener` gives the name of a cropper to the `UploadField` as a key of translation, `cropper.<name>.name` (domain `austral`; `desktop`, `tablet` and `mobile` translated in en and fr), translated by the modal of the upload.

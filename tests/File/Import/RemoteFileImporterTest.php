@@ -665,20 +665,20 @@ final class RemoteFileImporterTest extends TestCase
   }
 
   /**
-   * The DNS cache of the client is forgotten between two requests of a worker.
+   * The reset of the importer between two requests of a worker reaches the client of the downloads: the decorator that
+   * refuses the private networks, then the client it decorates.
    */
-  public function testResetForgetsTheResolutions(): void
+  public function testResetReachesTheClientOfTheDownloads(): void
   {
-    $importer = $this->importer(new MockHttpClient([new MockResponse(self::png())]));
-    $importer->reset();
+    $mock = new MockHttpClient([new MockResponse(self::png())]);
+    $importer = $this->importer($mock);
     $importer->import(new PictureEntity(), 'image', self::URL, 'Alt');
 
     $client = new \ReflectionProperty(RemoteFileImporter::class, 'client')->getValue($importer);
     self::assertInstanceOf(NoPrivateNetworkHttpClient::class, $client);
+    self::assertSame(1, $mock->getRequestsCount());
     $importer->reset();
-    $dnsCache = new \ReflectionProperty($client, 'dnsCache')->getValue($client);
-    self::assertInstanceOf(\ArrayObject::class, $dnsCache);
-    self::assertCount(0, $dnsCache);
+    self::assertSame(0, $mock->getRequestsCount());
   }
 
   /**

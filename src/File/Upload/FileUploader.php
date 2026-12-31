@@ -256,7 +256,7 @@ class FileUploader
       $pathInfo = pathinfo($filenameSource);
       $originalFilenameValues = explode('__UNIQID__', $filenameSource);
       $filenameDestination = AustralTools::valueByKey($originalFilenameValues, 0, $filenameSource).
-        uniqid('__UNIQID__').'.'.
+        self::uniqueSuffix().'.'.
         AustralTools::valueByKey($pathInfo, 'extension');
       $fieldFileMapping->setObjectValue($objectDestination, null, $filenameDestination);
     }
@@ -328,7 +328,7 @@ class FileUploader
     );
     $originalFilename = pathinfo($uploadedFile->getClientOriginalName(), PATHINFO_FILENAME);
     $safeFilename = $this->slugger->slug($originalFilename)->lower()->toString();
-    $filename = $safeFilename.uniqid('__UNIQID__').'.'.($uploadedFile->guessExtension() ?? $uploadedFile->guessClientExtension());
+    $filename = $safeFilename.self::uniqueSuffix().'.'.($uploadedFile->guessExtension() ?? $uploadedFile->guessClientExtension());
     $uploadedFile->move(
       $uploadsPath,
       $filename
@@ -647,5 +647,19 @@ class FileUploader
     }
 
     return $paths;
+  }
+
+  /**
+   * uniqueSuffix
+   *
+   * Suffix of a file name: the separator __UNIQID__ (read by FieldFileMapping) and 16 random hexadecimal characters.
+   *
+   * @return string
+   *
+   * @throws \Random\RandomException when no source of randomness is available
+   */
+  private static function uniqueSuffix(): string
+  {
+    return '__UNIQID__'.bin2hex(random_bytes(8));
   }
 }
