@@ -75,7 +75,76 @@ With the [Austral recipes](https://github.com/austral-project/recipes), Flex cre
 
 ## Usage
 
-<!-- Minimal, concrete example. -->
+An entity with files implements `FileInterface`, uses `EntityFileTrait` and has an attribute of the bundle on each file
+field. The column holds the name of the file, never its path:
+
+```php
+// src/Entity/Photo.php
+namespace App\Entity;
+
+use App\Repository\PhotoRepository;
+use Austral\Contracts\File\FileInterface;
+use Austral\EntityBundle\Entity\Entity;
+use Austral\EntityFileBundle\Attribute as AustralFile;
+use Austral\EntityFileBundle\Entity\Traits\EntityFileTrait;
+use Doctrine\ORM\Mapping as ORM;
+use Ramsey\Uuid\Uuid;
+
+#[ORM\Table(name: 'app_photo')]
+#[ORM\Entity(repositoryClass: PhotoRepository::class)]
+class Photo extends Entity implements FileInterface
+{
+  use EntityFileTrait;
+
+  #[ORM\Id]
+  #[ORM\Column(name: 'id', type: 'string', length: 40)]
+  protected string $id;
+
+  #[AustralFile\UploadParameters(configName: 'default_image')]
+  #[ORM\Column(name: 'image', type: 'string', length: 255, nullable: true)]
+  protected ?string $image = null;
+
+  public function __construct()
+  {
+    parent::__construct();
+    $this->id = Uuid::uuid4()->toString();
+  }
+
+  public function getImage(): ?string
+  {
+    return $this->image;
+  }
+
+  public function setImage(?string $image): self
+  {
+    $this->image = $image;
+
+    return $this;
+  }
+}
+```
+
+In an Austral form ([austral/form-bundle](https://github.com/austral-project/form-bundle)), the field takes its maximum
+size and its accepted types from the rule `default_image`:
+
+```php
+use Austral\FormBundle\Field\UploadField;
+
+$formMapper->add(UploadField::create('image'));
+```
+
+In a template, `image()` gives the address of a thumbnail, created at the first visit, and `download()` the address of
+the original file:
+
+```twig
+{% if photo|austral_entity_file_exist('image') %}
+  <img src="{{ image(photo, 'image', 'original', 'resize', 400) }}" alt="">
+  <a href="{{ download(photo, 'image') }}">Download</a>
+{% endif %}
+```
+
+PHP must be able to write in `public/uploads`, `public/thumbnail` and `storage` (private files). With Docker, keep
+`public/uploads` and `storage` in a volume.
 
 ## Administration
 
